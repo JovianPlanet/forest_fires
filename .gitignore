@@ -42,7 +42,6 @@ pyvenv.cfg
 pip-selfcheck.json
 
 ### Custom ###
-*.png
 *.pth
 *.pkl
 *.json
