@@ -27,7 +27,7 @@ def train_xgboost():
 
 
     print("Listo")
-
+    """ 
     x_train = pd.DataFrame(x_train)
     y_train= pd.DataFrame(y_train)
     x_val= pd.DataFrame(x_val)
@@ -46,7 +46,7 @@ def train_xgboost():
     print(f"y tes:\n {y_test.head()}")
     print("\n\n-------------\n\n")
     print(f"x tes:\n {x_test.head()}")
-
+    """
 from turtle import *
 def flor():
 

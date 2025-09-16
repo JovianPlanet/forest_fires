@@ -8,12 +8,12 @@ Este proyecto utiliza redes neuronales y un Autoencoder Variacional (VAE) para l
 
 ## Flujo de Trabajo del Proyecto
 
-El proyecto sigue un flujo de trabajo estructurado para garantizar la reproducibilidad y la calidad de los modelos:
+El proyecto se centra en un pipeline que utiliza aumento de datos para mejorar la clasificación de incendios forestales. El flujo de trabajo es el siguiente:
 
-1.  **Análisis y Preparación de Datos**: Se exploran y limpian los datos originales de incendios forestales de Argelia.
-2.  **Aumento de Datos con CVAE**: Se entrena un Autoencoder Variacional Condicional (CVAE) para generar nuevos datos sintéticos (muestras de "fuego" y "no fuego") y así balancear y enriquecer el conjunto de entrenamiento.
-3.  **Entrenamiento de Modelos**: Se utilizan los datos aumentados para entrenar y evaluar un modelo de clasificación **XGBoost** con búsqueda de hiperparámetros.
-4.  **Evaluación y Reportes**: Se generan métricas de rendimiento, matrices de confusión y otros gráficos para evaluar la efectividad del modelo final.
+1.  **Análisis y Preparación de Datos**: Se exploran y limpian los datos originales de incendios forestales.
+2.  **Aumento de Datos con CVAE**: Se entrena un Autoencoder Variacional Condicional (CVAE) para generar datos sintéticos y así balancear el conjunto de entrenamiento.
+3.  **Entrenamiento del Modelo Principal (Red Neuronal)**: Se utilizan los datos aumentados para entrenar y evaluar el modelo principal del proyecto, una red neuronal de tipo Perceptrón Multicapa (MLP).
+4.  **Evaluación y Reportes**: Se generan métricas de rendimiento y gráficos para evaluar la efectividad del modelo final.
 
 ## Puesta en Marcha
 
@@ -33,35 +33,50 @@ Asegúrate de tener Python 3.x instalado en tu sistema.
 
 ## Cómo Ejecutar el Proyecto
 
-Tienes dos opciones para ejecutar el código, dependiendo de tu objetivo.
+### Opción 1: Ejecutar el Pipeline Completo con el Modelo Principal (MLP)
 
-### Opción 1: Ejecutar el Pipeline Completo (Recomendado)
+Este comando ejecuta todo el proceso: genera los datos sintéticos, entrena el modelo de red neuronal (MLP), guarda el modelo final y crea todos los reportes de evaluación. El script te pedirá que elijas el conjunto de datos (Argelia o Portugal).
 
-Este comando ejecuta todo el proceso en un solo paso: genera los datos sintéticos, entrena el modelo XGBoost con ellos, guarda el modelo final y crea todos los reportes de evaluación.
+```bash
+python -m src.models.MLP
+```
 
+#### Archivos Generados
+
+Al finalizar, se creará una carpeta con la fecha y hora de la ejecución (ej. `data/processed/argelia/YYYY-MM-DD/HH-MM-SS/`) que contendrá:
+
+*   **`dataset_train_final.csv`**: El conjunto de datos de entrenamiento, que incluye tanto los datos reales como los sintéticos generados por el VAE.
+*   **`dataset_val_real.csv`**: El conjunto de datos para validación, compuesto únicamente por datos reales.
+*   **`dataset_test_real.csv`**: El conjunto de datos para pruebas, también compuesto únicamente por datos reales.
+*   **`analisis_sinteticos_... .pdf`**: Un reporte detallado que analiza la calidad de los datos sintéticos. Incluye comparativas estadísticas, pruebas de similitud de distribuciones (Kolmogorov-Smirnov) y gráficos de histogramas y boxplots para cada variable, comparando los datos reales con los sintéticos.
+
+Además, se guardarán los siguientes archivos del modelo:
+- El **modelo entrenado** en `models/MLP/mlp_classifier_best.pth`.
+- Los **reportes gráficos y de métricas** en `reports/MLP/`.
+
+### Modelos Alternativos para Comparación
+
+Además del modelo principal (MLP), el proyecto incluye implementaciones de XGBoost y Random Forest que pueden ser utilizados para comparar resultados.
+
+**Opción 2: Ejecutar el modelo XGBoost**
 ```bash
 python -m src.models.XGBoost
 ```
 
-Al finalizar, encontrarás:
-- El **modelo entrenado** en `models/XGBoost/xgboost_classifier_tuned.joblib`.
-- Los **reportes gráficos y de métricas** en `reports/XGBoost/`.
-- Los **datasets generados** en `data/processed/argelia/`.
-- Un **reporte en PDF** sobre la calidad de los datos sintéticos en `data/processed/argelia/reports/`.
-
-### Opción 2: Generar Datos Sintéticos Únicamente
-
-Si solo te interesa el proceso de aumento de datos y su análisis, puedes ejecutar este script.
-
+**Opción 3: Ejecutar el modelo Random Forest**
 ```bash
-python -m src.Sinteticos.Data_Augmentation
+python -m src.models.random_forest
 ```
-Este script realizará los siguientes pasos:
-- Cargará y procesará los datos de Argelia.
-- Entrenará el modelo CVAE.
-- Generará 500 nuevas muestras sintéticas (250 de cada clase).
-- Guardará los nuevos conjuntos de datos en `data/processed/argelia/`.
-- Creará un **reporte en PDF** comparando los datos reales y sintéticos en la carpeta `data/processed/argelia/reports/`.
+*Nota: El script de Random Forest también te pedirá interactivamente que elijas un conjunto de datos.*
+
+## Interpretación de los Reportes Generados
+
+Al ejecutar un modelo, se generan varios archivos gráficos en la carpeta `reports/{nombre-del-modelo}/` que te ayudarán a evaluar su rendimiento:
+
+*   **Matriz de Confusión (`..._confusion_matrix_...png`)**: Muestra cuántas predicciones fueron correctas e incorrectas para cada clase ("Fuego" vs "No Fuego"). Es ideal para ver si el modelo confunde una clase con otra.
+*   **Curva ROC (`..._roc_curve_...png`)**: Ilustra la capacidad del modelo para distinguir entre las clases. Un área bajo la curva (AUC) cercana a 1.0 indica un excelente rendimiento.
+*   **Curva de Precisión-Recall (`..._pr_curve_...png`)**: Es útil para evaluar el rendimiento en conjuntos de datos desbalanceados. Muestra el balance entre la precisión (qué tan confiables son las predicciones positivas) y el recall o sensibilidad (cuántos positivos reales fueron capturados).
+*   **Curva de Pérdida (`mlp_loss_curve.png`)**: Específica del MLP, esta gráfica muestra cómo el error del modelo disminuye a lo largo de las épocas de entrenamiento. Una curva descendente y estable indica un buen aprendizaje.
 
 ## Estructura del Proyecto
 ```
@@ -77,7 +92,6 @@ Este script realizará los siguientes pasos:
 ├── models/
 │   ├── MLP/
 │   ├── RandomForest/
-│   ├── VAE/
 │   └── XGBoost/
 ├── notebooks/
 │   ├── argelia/
@@ -85,7 +99,6 @@ Este script realizará los siguientes pasos:
 ├── reports/
 │   ├── MLP/
 │   ├── RandomForest/
-│   ├── VAE/
 │   └── XGBoost/
 ├── src/
 │   ├── Sinteticos/

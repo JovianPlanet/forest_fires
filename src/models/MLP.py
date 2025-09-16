@@ -1,18 +1,13 @@
 import torch
 from torch import nn, optim
 from torch.utils.data import DataLoader, TensorDataset
-from sklearn.metrics import (
-    accuracy_score, f1_score, roc_auc_score, classification_report,
-    confusion_matrix, precision_score, recall_score
-)
-import joblib
+from sklearn.metrics import  f1_score
 import os
 import matplotlib.pyplot as plt
-import seaborn as sns
-import numpy as np
 
 
 from src.Sinteticos.Data_Augmentation import Data_Augmentation
+from src.utils.Evalua_reportes import calculate_metrics, evaluate_model,save_reports
 
 # --- Directorios para guardar el modelo y los reportes ---
 MODELS_DIR = '../../models/MLP'
@@ -65,53 +60,6 @@ class MLP(nn.Module):
         return x
 
 
-# --- Funciones de Métricas y Evaluación ---
-def calculate_metrics(y_true, y_pred, y_proba):
-    """Calcula métricas: accuracy, f1, AUC, precision, recall, especificidad"""
-    acc = accuracy_score(y_true, y_pred)
-    f1 = f1_score(y_true, y_pred)
-    auc = roc_auc_score(y_true, y_proba)
-    precision = precision_score(y_true, y_pred)
-    recall = recall_score(y_true, y_pred)
-
-    cm = confusion_matrix(y_true, y_pred)
-    TN, FP, FN, TP = cm.ravel()
-    specificity = TN / (TN + FP) if (TN + FP) > 0 else 0.0
-
-    return {
-        "accuracy": acc,
-        "f1": f1,
-        "auc": auc,
-        "precision": precision,
-        "recall": recall,
-        "specificity": specificity,
-        "cm": cm,
-        "report": classification_report(y_true, y_pred)
-    }
-
-
-def evaluate_model(model, dataloader, device):
-    """Evalúa el modelo en un conjunto de datos y devuelve predicciones y etiquetas."""
-    model.eval()
-    all_preds = []
-    all_probas = []
-    all_labels = []
-    with torch.no_grad():
-        for data, labels in dataloader:
-            data, labels = data.to(device), labels.to(device)
-
-            outputs = model(data)
-
-            # Guardar probabilidades y predicciones
-            probas = outputs.squeeze().cpu().numpy()
-            preds = (probas > 0.5).astype(int)
-
-            all_probas.extend(probas)
-            all_preds.extend(preds)
-            all_labels.extend(labels.cpu().numpy())
-
-    return np.array(all_labels), np.array(all_preds), np.array(all_probas)
-
 
 # --- Función Principal de Entrenamiento ---
 def train_mlp():
@@ -139,7 +87,7 @@ def train_mlp():
     test_dataset = TensorDataset(x_test_tensor, y_test_tensor)
 
     # --- 3. Configuración del Modelo e Hiperparámetros ---
-    # Puedes ajustar estos hiperparámetros
+
     config = {
         'hdims': 64,
         'n_epochs': 300,
@@ -163,6 +111,7 @@ def train_mlp():
     optimizer = optim.Adam(model.parameters(), lr=config['lr'])
 
     # --- 4. Bucle de Entrenamiento y Validación ---
+    train_losses = []
     best_val_f1 = -1
     best_model_path = os.path.join(MODELS_DIR, 'mlp_classifier_best.pth')
 
@@ -179,6 +128,9 @@ def train_mlp():
             loss.backward()
             optimizer.step()
             running_loss += loss.item()
+
+        epoch_loss = running_loss / len(train_loader)
+        train_losses.append(epoch_loss)  # <-- Guarda la pérdida por época
 
         # --- Validación al final de cada época ---
         y_val_true, y_val_pred, y_val_proba = evaluate_model(model, val_loader, device)
@@ -221,62 +173,36 @@ def train_mlp():
             print(f"  {k.capitalize()}: {v:.4f}")
     print("Matriz de confusión (TEST):\n", metrics_test['cm'])
 
+
     # --- 6. Guardar Reportes y Gráficos ---
-    metrics_filename = os.path.join(REPORTS_DIR, 'mlp_metrics.txt')
-    with open(metrics_filename, 'w') as f:
-        f.write("Resultados del modelo MLP (Clasificación Binaria)\n")
-        f.write(f"Hiperparámetros: {config}\n")
-        f.write("\n--- VALIDACIÓN ---")
-        for k, v in metrics_val.items():
-            if k not in ['cm', 'report']:
-                f.write(f"{k.capitalize()}: {v:.4f}\n")
-        f.write("\nReporte de clasificación (VALIDACIÓN):\n")
-        f.write(metrics_val['report'])
-        f.write("\nMatriz de confusión (VALIDACIÓN):\n")
-        f.write(np.array2string(metrics_val['cm']))
 
-        f.write("\n\n--- TEST ---")
-        for k, v in metrics_test.items():
-            if k not in ['cm', 'report']:
-                f.write(f"{k.capitalize()}: {v:.4f}\n")
-        f.write("\nReporte de clasificación (TEST):\n")
-        f.write(metrics_test['report'])
-        f.write("\nMatriz de confusión (TEST):\n")
-        f.write(np.array2string(metrics_test['cm']))
-    print(f"\nMétricas guardadas en: {metrics_filename}")
-
-    # Graficar solo validación
-    plt.figure(figsize=(6, 5))
-    sns.heatmap(metrics_val['cm'], annot=True, fmt="d", cmap="Blues",
-                xticklabels=["No Fire", "Fire"], yticklabels=["No Fire", "Fire"])
-    plt.xlabel("Predicción")
-    plt.ylabel("Real")
-    plt.title("Matriz de confusión (VALIDACIÓN) - MLP")
-    plt.savefig(os.path.join(REPORTS_DIR, "mlp_confusion_matrix_val.png"))
+    # Curva de descenso de la función de costo
+    plt.figure(figsize=(7, 5))
+    plt.plot(range(1, len(train_losses) + 1), train_losses, marker='o', color='purple')
+    plt.xlabel("Época")
+    plt.ylabel("Pérdida (Loss)")
+    plt.title("Curva de descenso de la función de costo - MLP")
+    plt.savefig(os.path.join(REPORTS_DIR, "mlp_loss_curve.png"))
     plt.close()
 
-    from sklearn.metrics import roc_curve, precision_recall_curve
-    fpr, tpr, _ = roc_curve(y_val_true, y_val_proba)
-    plt.figure(figsize=(7, 6))
-    plt.plot(fpr, tpr, label=f"ROC curve (AUC = {metrics_val['auc']:.2f})")
-    plt.plot([0, 1], [0, 1], "k--")
-    plt.xlabel("False Positive Rate")
-    plt.ylabel("True Positive Rate")
-    plt.title("Curva ROC (VALIDACIÓN) - MLP")
-    plt.legend()
-    plt.savefig(os.path.join(REPORTS_DIR, "mlp_roc_curve_val.png"))
-    plt.close()
+    # y_true y y_proba para que save_mlp_reports pueda graficar
+    metrics_val_save = metrics_val.copy()
+    metrics_val_save["y_true"] = y_val_true
+    metrics_val_save["y_proba"] = y_val_proba
 
-    prec, rec, _ = precision_recall_curve(y_val_true, y_val_proba)
-    plt.figure(figsize=(7, 6))
-    plt.plot(rec, prec, label="Precision-Recall curve")
-    plt.xlabel("Recall")
-    plt.ylabel("Precision")
-    plt.title("Curva Precisión-Recall (VALIDACIÓN) - MLP")
-    plt.savefig(os.path.join(REPORTS_DIR, "mlp_pr_curve_val.png"))
-    plt.close()
+    metrics_test_save = metrics_test.copy()
+    metrics_test_save["y_true"] = y_test_true
+    metrics_test_save["y_proba"] = y_test_proba
 
-    print(f"Reportes gráficos (VALIDACIÓN) guardados en: {REPORTS_DIR}")
+    save_reports(
+        metrics_val_save,
+        metrics_test_save,
+        REPORTS_DIR,
+        config,
+        Data,
+        'mlp_metrics.txt',
+        "\nResultados del modelo MLP (Clasificación Binaria)\n",
+        'MLP')
 
 
 if __name__ == "__main__":

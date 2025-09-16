@@ -538,10 +538,9 @@ def analyze_and_report(train_real, df_synth, feature_cols,
     now = datetime.datetime.now()
     date_str = now.strftime("%Y-%m-%d")
     time_str = now.strftime("%H-%M-%S")
-    out_dir = os.path.join(output_root, date_str)
-    os.makedirs(out_dir, exist_ok=True)
+    os.makedirs(output_root, exist_ok=True)
 
-    pdf_path = os.path.join(out_dir, f"{filename_prefix}_{date_str}_{time_str}.pdf")
+    pdf_path = os.path.join(output_root, f"{filename_prefix}_{date_str}_{time_str}.pdf")
 
     # === Estadísticas descriptivas ===
     stats_real = train_real[feature_cols].describe().T.round(4)
@@ -719,28 +718,46 @@ def Data_Augmentation(data='1'):
     y_val_final = df_val_final[class_col].values
     X_test_final = df_test_final[feature_cols].values
     y_test_final = df_test_final[class_col].values
+
     """
-    # 8) Generar reporte PDF de los datos sinteticos
-
-    if data =='1':
-        pdf_path = analyze_and_report(train_real, df_synth_post, feature_cols,
-                                      output_root='../../data/processed/argelia/reports',
-                                      filename_prefix='analisis_sinteticos')
-        print(f"✅ Reporte PDF generado: {pdf_path}")
-    elif data == '0':
-        pdf_path = analyze_and_report(train_real, df_synth_post, feature_cols,
-                                      output_root='../../data/processed/portugal/reports',
-                                      filename_prefix='analisis_sinteticos')
-        print(f"✅ Reporte PDF generado: {pdf_path}")
-
-   
-    Guardar Data set CSV
-    # 9) (Opcional) Guardar CSVs
-    df_train_final.to_csv("../../data/processed/argelia/dataset_train_final.csv", index=False)
-    df_val_final.to_csv("../../data/processed/argelia/dataset_val_real.csv", index=False)
-    df_test_final.to_csv("../../data/processed/argelia/dataset_test_real.csv", index=False)
+    # 8) Generar reporte PDF y CSV de los datos sinteticos
     
+    from datetime import datetime
+
+    # === Configuración de tiempo ===
+    fecha_hoy = datetime.now().strftime("%Y-%m-%d")
+    hora_actual = datetime.now().strftime("%H-%M-%S")
+
+    # === Selección de base path según 'data' ===
+    if data == '1':
+        base_path = "../../data/processed/argelia"
+    elif data == '0':
+        base_path = "../../data/processed/portugal"
+    else:
+        raise ValueError("El valor de 'data' debe ser '0' o '1'.")
+
+    # === Carpeta única de salida (fecha + hora) ===
+    output_root = os.path.join(base_path, fecha_hoy, hora_actual)
+    os.makedirs(output_root, exist_ok=True)
+
+    # === Guardar Reporte PDF en la misma carpeta que los CSVs ===
+    pdf_filename = "analisis_sinteticos"
+    pdf_path = analyze_and_report(
+        train_real, df_synth_post, feature_cols,
+        output_root=output_root,
+        filename_prefix=pdf_filename
+    )
+    pdf_path = os.path.normpath(pdf_path)
+    print(f"✅ Reporte PDF generado: {pdf_path}")
+
+    # === Guardar CSVs en la misma carpeta ===
+    df_train_final.to_csv(os.path.join(output_root, "dataset_train_final.csv"), index=False)
+    df_val_final.to_csv(os.path.join(output_root, "dataset_val_real.csv"), index=False)
+    df_test_final.to_csv(os.path.join(output_root, "dataset_test_real.csv"), index=False)
+
     print("✅ CSVs guardados (train/val/test).")
+    print(f"📂 Carpeta de salida: {os.path.normpath(output_root)}")
+    
     """
 
     return X_train_final, y_train_final, X_val_final, y_val_final, X_test_final, y_test_final
