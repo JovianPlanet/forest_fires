@@ -6,6 +6,7 @@ from torch.utils.data import TensorDataset, DataLoader
 import pandas as pd
 import numpy as np
 
+
 # reproducibilidad
 def set_seed(seed=42):
     random.seed(seed)
@@ -17,67 +18,6 @@ def set_seed(seed=42):
 set_seed(42)
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 print("Device:", device)
-
-"""
-Cargar y sanear datos
-
-Supongamos que: df_algeria contiene todo (incluye 'Classes')
-O bien: x (DataFrame) y y (Series) ya existen en memoria.
-"""
-def prepare_dataframe(df_algeria=None, x=None, y=None, class_col='Classes', drop_unknown_labels=True):
-    """
-    Prepara y limpia el DataFrame de entrada.
-    - Convierte columnas object -> numeric (excepto class_col).
-    - Acepta clases en formato texto ('fire', 'not fire') o '0'/'1' como string, o directamente int/float.
-    - Elimina o avisa sobre etiquetas desconocidas/NaN.
-    """
-    if df_algeria is not None:
-        df = df_algeria.copy()
-    else:
-        if x is None or y is None:
-            raise ValueError("Proporciona df o x e y.")
-        df = x.copy()
-        df[class_col] = y.values
-
-    # 1) Convertir features que son object a numérico
-    for col in df.columns:
-        if col == class_col:
-            continue
-        if df[col].dtype == object:
-            df[col] = pd.to_numeric(df[col].astype(str).str.strip(), errors='coerce')
-
-    # 2) Normalizar la columna de clases
-    raw_classes = df[class_col].astype(str).str.strip().str.lower()
-
-    mapping = {
-        'fire': 1, 'not fire': 0,
-        '1': 1, '0': 0
-    }
-    mapped = raw_classes.map(mapping)
-
-    # Si la columna ya es numérica, usamos directamente
-    if mapped.isna().all() and pd.api.types.is_numeric_dtype(df[class_col].dtype):
-        mapped = df[class_col]
-
-    n_unmapped = int(mapped.isna().sum())
-    if n_unmapped > 0:
-        print(f"⚠️ Atención: {n_unmapped} filas con etiqueta desconocida o NaN en '{class_col}'.")
-        print("Valores no mapeados (muestra):", df.loc[mapped.isna(), class_col].unique()[:10])
-        if drop_unknown_labels:
-            df = df[mapped.notna()].copy()
-            mapped = mapped[mapped.notna()]
-
-    df[class_col] = mapped.astype(int)
-
-    # 3) Imputar NaNs en features numéricas (mediana)
-    num_cols = df.select_dtypes(include=[np.number]).columns.tolist()
-    if class_col in num_cols:
-        num_cols.remove(class_col)
-    if len(num_cols) > 0 and df[num_cols].isna().any().any():
-        print("Imputando NaNs en features numéricas con la mediana.")
-        df[num_cols] = df[num_cols].fillna(df[num_cols].median())
-
-    return df.reset_index(drop=True)
 
 
 """
@@ -346,129 +286,6 @@ def postprocess_synthetics(df_synth, train_real, feature_cols):
     df['Classes'] = df['Classes'].astype(int)
     return df
 
-#-------------------------------------------------
-#-------------------------------------------------
-import warnings
-
-def _stratified_sample_by_class(df, n, class_col='Classes', seed=42):
-    """
-    Muestrea n filas de df de forma aproximadamente estratificada por class_col.
-    Si no es posible repartir exactamente, reparte el resto por las mayores fracciones.
-    Si alguna clase no tiene capacidad suficiente, ajusta automáticamente.
-    Retorna DataFrame con n filas (o menos si no es posible).
-    """
-    if n <= 0:
-        return df.iloc[0:0].copy()
-
-    total = len(df)
-    if n >= total:
-        return df.sample(frac=1, random_state=seed).reset_index(drop=True)
-
-    counts = df[class_col].value_counts().sort_index()
-    desired = counts / total * n
-    n_per_class = desired.astype(int)
-
-    remainder = int(n - n_per_class.sum())
-    fracs = (desired - desired.floor()).sort_values(ascending=False)
-    for cls in fracs.index:
-        if remainder <= 0:
-            break
-        n_per_class.loc[cls] += 1
-        remainder -= 1
-
-    # no pedir más de lo disponible por clase
-    for cls in n_per_class.index:
-        if n_per_class.loc[cls] > counts.loc[cls]:
-            n_per_class.loc[cls] = counts.loc[cls]
-
-    # repartir si falta por redondeo
-    while n_per_class.sum() < n:
-        remaining_capacity = counts - n_per_class
-        if (remaining_capacity <= 0).all():
-            break
-        cls = remaining_capacity.idxmax()
-        n_per_class.loc[cls] += 1
-
-    parts = []
-    for cls, k in n_per_class.items():
-        if k > 0:
-            seed_cls = seed + (abs(hash(str(cls))) % 10**6)
-            part = df[df[class_col] == cls].sample(n=int(k), random_state=seed_cls)
-            parts.append(part)
-
-    if not parts:
-        return df.iloc[0:0].copy()
-
-    return pd.concat(parts).sample(frac=1, random_state=seed).reset_index(drop=True)
-
-
-def create_train_val_test_splits(df_real, df_synth,
-                                 feature_cols,
-                                 class_col='Classes',
-                                 train_frac=0.7, val_frac=0.15, test_frac=0.15,
-                                 seed=42,
-                                 stratify_val_test=True):
-    """
-    Crea splits (train/val/test) con las reglas:
-      - Los porcentajes se calculan sobre el TOTAL = len(df_real) + len(df_synth)
-      - val y test contienen SOLO datos reales (se ajustan si no hay suficientes reales)
-      - train = TODOS los sintéticos + los reales sobrantes.
-    Retorna: df_train, df_val, df_test
-    """
-    import numpy as np
-    import pandas as pd
-
-    total_frac = train_frac + val_frac + test_frac
-    if not np.isclose(total_frac, 1.0):
-        val_frac /= total_frac
-        test_frac /= total_frac
-        train_frac = 1.0 - val_frac - test_frac
-        warnings.warn("Las fracciones train/val/test no sumaban 1, se normalizaron automáticamente.")
-
-    df_real = df_real.reset_index(drop=True)
-    df_synth = df_synth.reset_index(drop=True)
-
-    n_real = len(df_real)
-    n_total = n_real + len(df_synth)
-
-    n_val = int(round(val_frac * n_total))
-    n_test = int(round(test_frac * n_total))
-
-    # Ajuste si no hay suficientes reales para cubrir val+test
-    if (n_val + n_test) > n_real:
-        if n_real == 0:
-            raise ValueError("No hay ejemplos reales para validación/test.")
-        warnings.warn(
-            f"No hay suficientes reales ({n_real}) para cubrir val+test. "
-            "Se ajustarán proporcionalmente para usar todos los reales disponibles."
-        )
-        share_val = val_frac / (val_frac + test_frac)
-        n_val = int(round(share_val * n_real))
-        n_test = n_real - n_val
-
-    # Muestreo de val/test
-    if stratify_val_test:
-        try:
-            df_val = _stratified_sample_by_class(df_real, n_val, class_col=class_col, seed=seed)
-            df_remaining = df_real.drop(df_val.index)
-            df_test = _stratified_sample_by_class(df_remaining, n_test, class_col=class_col, seed=seed+1)
-        except Exception as e:
-            warnings.warn(f"Error en muestreo estratificado ({e}), usando muestreo simple.")
-            df_val = df_real.sample(n=n_val, random_state=seed)
-            df_remaining = df_real.drop(df_val.index)
-            df_test = df_remaining.sample(n=n_test, random_state=seed+1)
-    else:
-        df_val = df_real.sample(n=n_val, random_state=seed)
-        df_remaining = df_real.drop(df_val.index)
-        df_test = df_remaining.sample(n=n_test, random_state=seed+1)
-
-    # Train = todos los sintéticos + reales sobrantes
-    df_real_left = df_real.drop(df_val.index).drop(df_test.index)
-    df_train = pd.concat([df_real_left, df_synth], ignore_index=True).reset_index(drop=True)
-
-    assert set(df_val.index).isdisjoint(df_test.index), "Solapamiento entre val y test."
-
-    return df_train, df_val.reset_index(drop=True), df_test.reset_index(drop=True)
 
 
 """
@@ -635,8 +452,15 @@ def analyze_and_report(train_real, df_synth, feature_cols,
 Pipeline completo: desde df -> modelo -> sintéticos
 """
 
-def Data_Augmentation(data='1'):
+def Data_Augmentation(data='1', feature_cols=None):
 
+    if feature_cols is None:
+        feature_cols = ['temperature',
+                        'rh', 'ws',
+                        'rain', 'FFMC',
+                        'DMC', 'DC',
+                        'ISI', 'BUI',
+                        'FWI']
     import src.utils.utils as utils
     #------------Import df or x,y----------
     if data == '1': #consta de 195 datos utilizables
@@ -645,24 +469,39 @@ def Data_Augmentation(data='1'):
         df = pd.concat([x,y], axis=1)
         print(f"--------\n\n{df.info()}")
         print(df['Classes'].value_counts())
-        feature_cols = ['temperature', 'rh', 'ws', 'rain', 'FFMC', 'DMC', 'DC', 'ISI', 'BUI', 'FWI']
     elif data == '0': #consta de 415 datos utilizables
         df = utils.load_portugal()
         x,y =utils.edit_data_portugal(df)
         df = pd.concat([x, y], axis=1)
         print(f"--------\n\n{df.info()}")
         print(df['Classes'].value_counts())
-        feature_cols = ['temperature', 'rh', 'ws', 'rain', 'FFMC', 'DMC', 'DC', 'ISI']
+    elif data == '2':
+        x, y = utils.load_algeria()
+        x, y = utils.edit_data_algeria(x, y)
+        dfA = pd.concat([x, y], axis=1)
+        dfA = dfA.drop(columns=['BUI', 'FWI'])
+
+        dfP = utils.load_portugal()
+        x, y = utils.edit_data_portugal(dfP)
+        dfP = utils.pd.concat([x, y], axis=1)
+
+        df = pd.concat([dfA, dfP], ignore_index=True)
+
+        print(f"--------\n\n{df.info()}")
+        print(df['Classes'].value_counts())
+
+
     # --------------- Config params ---------------
     class_col = 'Classes'
     latent_dim = 4
     batch_size = 32
     epochs = 200
-    n_per_class = 250    # 325 fire + 325 not fire = 650 sintéticos
+    n_per_class = 4000    # 325 fire + 325 not fire = 650 sintéticos
     # ----------------------------------------------
 
     # 1) preparar df
-    df =  prepare_dataframe(df_algeria=df) #prepare_dataframe(x=x,y=y) #
+    #def prepare_dataframe(df_algeria=None, x=None, y=None, class_col='Classes', drop_unknown_labels=True):
+    df =  utils.prepare_dataframe(df_algeria=df) #prepare_dataframe(x=x,y=y) #
     print("Total reales:", len(df))
     print(df['Classes'].value_counts())
 
@@ -696,10 +535,9 @@ def Data_Augmentation(data='1'):
 
     # 7) Crear splits finales (70% train / 15% val / 15% test) CONDICION: val/test SOLO reales
     # df contiene TODOS los reales originales (train + val en tu flujo antiguo). Usamos df (pre-split) como df_real.
-    df_train_final, df_val_final, df_test_final = create_train_val_test_splits(
+    df_train_final, df_val_final, df_test_final = utils.create_train_val_test_splits(
         df_real=df,
         df_synth=df_synth_post,
-        feature_cols=feature_cols,
         class_col=class_col,
         train_frac=0.70, val_frac=0.15, test_frac=0.15,
         seed=42,
@@ -720,7 +558,17 @@ def Data_Augmentation(data='1'):
     y_test_final = df_test_final[class_col].values
 
     """
+    X_train_final = utils.standardize(x=X_train_final)
+    y_train_final = utils.standardize(x=y_train_final)
+    X_val_final = utils.standardize(x=X_val_final)
+    y_val_final = utils.standardize(x=y_val_final)
+    X_test_final = utils.standardize(x=X_test_final)
+    y_test_final = utils.standardize(x=y_test_final)
+    """
+
+    """
     # 8) Generar reporte PDF y CSV de los datos sinteticos
+    
     
     from datetime import datetime
 
@@ -757,8 +605,8 @@ def Data_Augmentation(data='1'):
 
     print("✅ CSVs guardados (train/val/test).")
     print(f"📂 Carpeta de salida: {os.path.normpath(output_root)}")
-    
     """
+
 
     return X_train_final, y_train_final, X_val_final, y_val_final, X_test_final, y_test_final
 

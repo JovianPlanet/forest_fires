@@ -58,11 +58,13 @@ def evaluate_model(model, dataloader, device):
     return np.array(all_labels), np.array(all_preds), np.array(all_probas)
 
 
-def save_reports(metrics_val, metrics_test, reports_dir, config, data, NombreTXT, title, model_name):
+def save_reports(metrics_val, metrics_test, reports_dir, config, data, NombreTXT,
+                 title, model_name,Clases):
     if data == '0':
         data = 'Portugal'
     elif data == '1':
         data = 'Argelia'
+    else: data=''
 
     os.makedirs(reports_dir, exist_ok=True)
     metrics_filename = os.path.join(reports_dir, NombreTXT)
@@ -87,6 +89,8 @@ def save_reports(metrics_val, metrics_test, reports_dir, config, data, NombreTXT
     with open(metrics_filename, 'w', encoding='utf-8') as f:
         f.write(title)
         f.write(f"Base de datos utilizada: {data}\n\n")
+        if Clases == '0':
+            f.write(f"Clases utilizadas: 'temperature', 'rh', 'ws', 'rain'\n\n")
         try:
             f.write("Hiperparámetros: " + json.dumps(config, ensure_ascii=False, indent=2, default=str) + "\n")
         except Exception:

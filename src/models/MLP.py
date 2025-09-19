@@ -6,8 +6,9 @@ import os
 import matplotlib.pyplot as plt
 
 
-from src.Sinteticos.Data_Augmentation import Data_Augmentation
+
 from src.utils.Evalua_reportes import calculate_metrics, evaluate_model,save_reports
+from src.utils.utils import init_Data
 
 # --- Directorios para guardar el modelo y los reportes ---
 MODELS_DIR = '../../models/MLP'
@@ -64,13 +65,7 @@ class MLP(nn.Module):
 # --- Función Principal de Entrenamiento ---
 def train_mlp():
     # --- 1. Carga de Datos ---
-    while True:
-        Data = input("Introdusca 1 si desea entrenar con Argelia o 0 para portugal: ")
-        if Data in ['1', '0']:
-            x_train, y_train, x_val, y_val, x_test, y_test = Data_Augmentation(Data)
-            break
-        else:
-            print("Entrada inválida. Por favor, ingrese '1' o '0'.")
+    Clases,DataSet, x_train, y_train, x_val, y_val, x_test, y_test = init_Data()
 
     # --- 2. Preparación de Datos para PyTorch ---
     # Convertir a tensores de PyTorch
@@ -199,10 +194,11 @@ def train_mlp():
         metrics_test_save,
         REPORTS_DIR,
         config,
-        Data,
+        DataSet,
         'mlp_metrics.txt',
         "\nResultados del modelo MLP (Clasificación Binaria)\n",
-        'MLP')
+        'MLP',
+        Clases)
 
 
 if __name__ == "__main__":

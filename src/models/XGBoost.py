@@ -4,8 +4,9 @@ import joblib
 import os
 
 # Importar la función de carga de datos
-from src.Sinteticos.Data_Augmentation import Data_Augmentation
+
 from src.utils.Evalua_reportes import calculate_metrics, save_reports
+from src.utils.utils import init_Data
 
 MODELS_DIR = '../../models/XGboost'
 REPORTS_DIR = '../../reports/XGboost'
@@ -14,13 +15,7 @@ os.makedirs(REPORTS_DIR, exist_ok=True)
 
 
 def train_xgboost():
-    while True:
-        data = input("Introdusca 1 si desea entrenar con Argelia o 0 para portugal: ")
-        if data in ['1', '0']:
-            x_train, y_train, x_val, y_val, x_test, y_test = Data_Augmentation(data)
-            break
-        else:
-            print("Entrada inválida. Por favor, ingrese '1' o '0'.")
+    Clases,data, x_train, y_train, x_val, y_val, x_test, y_test = init_Data()
 
     param_grid = {
         'n_estimators': [100, 200, 300],
@@ -97,7 +92,8 @@ def train_xgboost():
         data,
         'xgboost_metrics_tuned.txt',
         "\nResultados del modelo XGBoost (Clasificación Binaria)\n",
-        'XGBoost')
+        'XGBoost',
+        Clases)
 
 if __name__ == "__main__":
     train_xgboost()

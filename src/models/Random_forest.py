@@ -1,19 +1,11 @@
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.model_selection import GridSearchCV
-from sklearn.metrics import (
-    accuracy_score, f1_score, roc_auc_score, classification_report,
-    confusion_matrix, precision_score, recall_score
-)
+
 import joblib
 import os
-import matplotlib.pyplot as plt
-import seaborn as sns
-import numpy as np
 
-# Importar la función de carga de datos
-from src.Sinteticos.Data_Augmentation import Data_Augmentation
 from src.utils.Evalua_reportes import calculate_metrics, save_reports
-
+from src.utils.utils import init_Data
 
 # --- Directorios para guardar el modelo y los reportes ---
 MODELS_DIR = '../../models/RandomForest'
@@ -24,13 +16,7 @@ os.makedirs(REPORTS_DIR, exist_ok=True)
 
 def train_random_forest():
     # --- 1. Carga de Datos ---
-    while True:
-        Data = input("Introdusca 1 si desea entrenar con Argelia o 0 para portugal: ")
-        if Data in ['1', '0']:
-            x_train, y_train, x_val, y_val, x_test, y_test = Data_Augmentation(Data)
-            break
-        else:
-            print("Entrada inválida. Por favor, ingrese '1' o '0'.")
+    Clases,Data, x_train, y_train, x_val, y_val, x_test, y_test = init_Data()
 
     # --- 2. Búsqueda de Hiperparámetros ---
     param_grid = {
@@ -106,7 +92,8 @@ def train_random_forest():
         Data,
         'random_forest_metrics_tuned.txt',
         "\nResultados del modelo Random Forest (Clasificación Binaria)\n",
-        'Random forest')
+        'Random forest',
+        Clases)
 
 
 
