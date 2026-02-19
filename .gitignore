@@ -21,8 +21,7 @@ data/*
 !data/.gitkeep
 models/*
 !models/.gitkeep
-reports/*
-!reports/.gitkeep
+
 
 # Cuadernos de Jupyter
 .ipynb_checkpoints/
