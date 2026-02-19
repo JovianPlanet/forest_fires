@@ -31,7 +31,8 @@ def calculate_metrics(y_true, y_pred, y_proba):
         "recall": recall,
         "specificity": specificity,
         "cm": cm,
-        "report": classification_report(y_true, y_pred)
+        "report": classification_report(y_true, y_pred),
+        "y_proba": y_proba
     }
 
 
@@ -59,11 +60,13 @@ def evaluate_model(model, dataloader, device):
 
 
 def save_reports(metrics_val, metrics_test, reports_dir, config, data, NombreTXT,
-                 title, model_name,Clases):
+                 title, model_name,Clases=None):
     if data == '0':
         data = 'Portugal'
     elif data == '1':
         data = 'Argelia'
+    elif data== '2':
+        data = 'Portugal + Argelia'
     else: data=''
 
     os.makedirs(reports_dir, exist_ok=True)

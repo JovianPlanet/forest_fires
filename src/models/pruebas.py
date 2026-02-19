@@ -5,7 +5,7 @@ import os
 
 # Importar la función de carga de datos
 
-from src.utils.utils import init_Data
+from src.utils.utils import llamarDatos
 
 MODELS_DIR = '../../models/XGboost'
 REPORTS_DIR = '../../reports/XGboost'
@@ -16,7 +16,7 @@ def train_xgboost():
     print("Iniciando el entrenamiento del modelo XGBoost (clasificación binaria)...")
     import pandas as pd
     # 1. Cargar datos
-    Clases,data, x_train, y_train, x_val, y_val, x_test, y_test = init_Data()
+    Clases,data, x_train, y_train, x_val, y_val, x_test, y_test = llamarDatos()
 
     #print("pd ->", pd)
     #print("type(pd) ->", type(pd))

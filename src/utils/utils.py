@@ -1,7 +1,8 @@
 import pandas as pd
 import numpy as np
+import warnings
 
-
+"""
 def load_algeria():
     from ucimlrepo import fetch_ucirepo
     # fetch dataset
@@ -69,6 +70,9 @@ def edit_data_portugal(ds_portugal):
     y.columns = ['Classes']
 
     return x_portugal, y
+"""
+
+
 
 """
 Cargar y sanear datos
@@ -189,75 +193,44 @@ def _stratified_sample_by_class(df, n, class_col='Classes', seed=42):
     return pd.concat(parts).sample(frac=1, random_state=seed).reset_index(drop=True)
 
 
-def create_train_val_test_splits(df_real, df_synth = None,
-                                 class_col='Classes',
-                                 train_frac=0.7, val_frac=0.15, test_frac=0.15,
-                                 seed=42,
-                                 stratify_val_test=True):
+def add_synthetic_to_training(df_train_real, df_synth=None, 
+                             class_col='Classes', 
+                             seed=42):
     """
-    Crea splits (train/val/test) con las reglas:
-      - Los porcentajes se calculan sobre el TOTAL = len(df_real) + len(df_synth)
-      - val y test contienen SOLO datos reales (se ajustan si no hay suficientes reales)
-      - train = TODOS los sintéticos + los reales sobrantes.
-    Retorna: df_train, df_val, df_test
+    Combina datos sintéticos con el dataset de entrenamiento existente.
+    
+    Args:
+        df_train_real: DataFrame con datos reales de entrenamiento ya separados
+        df_synth: DataFrame con datos sintéticos (opcional)
+        class_col: Nombre de la columna de clases
+        seed: Semilla para aleatorización
+    
+    Returns:
+        df_train_final: DataFrame combinado con datos reales + sintéticos
     """
-    import numpy as np
     import pandas as pd
-
-    total_frac = train_frac + val_frac + test_frac
-    if not np.isclose(total_frac, 1.0):
-        val_frac /= total_frac
-        test_frac /= total_frac
-        train_frac = 1.0 - val_frac - test_frac
-        warnings.warn("Las fracciones train/val/test no sumaban 1, se normalizaron automáticamente.")
-
-    df_real = df_real.reset_index(drop=True)
-    if df_synth is None:
-        df_synth = pd.DataFrame()
-    else:
-        df_synth = df_synth.reset_index(drop=True)
-
-    n_real = len(df_real)
-    n_total = n_real + len(df_synth)
-
-    n_val = int(round(val_frac * n_total))
-    n_test = int(round(test_frac * n_total))
-
-    # Ajuste si no hay suficientes reales para cubrir val+test
-    if (n_val + n_test) > n_real:
-        if n_real == 0:
-            raise ValueError("No hay ejemplos reales para validación/test.")
-        warnings.warn(
-            f"No hay suficientes reales ({n_real}) para cubrir val+test. "
-            "Se ajustarán proporcionalmente para usar todos los reales disponibles."
-        )
-        share_val = val_frac / (val_frac + test_frac)
-        n_val = int(round(share_val * n_real))
-        n_test = n_real - n_val
-
-    # Muestreo de val/test
-    if stratify_val_test:
-        try:
-            df_val = _stratified_sample_by_class(df_real, n_val, class_col=class_col, seed=seed)
-            df_remaining = df_real.drop(df_val.index)
-            df_test = _stratified_sample_by_class(df_remaining, n_test, class_col=class_col, seed=seed+1)
-        except Exception as e:
-            warnings.warn(f"Error en muestreo estratificado ({e}), usando muestreo simple.")
-            df_val = df_real.sample(n=n_val, random_state=seed)
-            df_remaining = df_real.drop(df_val.index)
-            df_test = df_remaining.sample(n=n_test, random_state=seed+1)
-    else:
-        df_val = df_real.sample(n=n_val, random_state=seed)
-        df_remaining = df_real.drop(df_val.index)
-        df_test = df_remaining.sample(n=n_test, random_state=seed+1)
-
-    # Train = todos los sintéticos + reales sobrantes
-    df_real_left = df_real.drop(df_val.index).drop(df_test.index)
-    df_train = pd.concat([df_real_left, df_synth], ignore_index=True).reset_index(drop=True)
-
-    assert set(df_val.index).isdisjoint(df_test.index), "Solapamiento entre val y test."
-
-    return df_train, df_val.reset_index(drop=True), df_test.reset_index(drop=True)
+    
+    # Resetear índices
+    df_train_real = df_train_real.reset_index(drop=True)
+    
+    # Si no hay datos sintéticos, retornar solo los reales
+    if df_synth is None or len(df_synth) == 0:
+        return df_train_real.copy()
+    
+    df_synth = df_synth.reset_index(drop=True)
+    
+    # Combinar datos reales de entrenamiento con sintéticos
+    df_train_final = pd.concat([df_train_real, df_synth], ignore_index=True)
+    
+    # Mezclar aleatoriamente y resetear índices
+    #df_train_final = df_train_final.sample(frac=1, random_state=seed).reset_index(drop=True)
+    
+    print("Dataset de entrenamiento final:")
+    print(f"  - Datos reales: {len(df_train_real)}")
+    print(f"  - Datos sintéticos: {len(df_synth)}")
+    print(f"  - Total: {len(df_train_final)}")
+    
+    return df_train_final
 
 def standardize(x, *features, method="standardscaler"):
     from sklearn.preprocessing import MinMaxScaler, StandardScaler, MaxAbsScaler, RobustScaler
@@ -270,7 +243,7 @@ def standardize(x, *features, method="standardscaler"):
         case "minmaxscaler":
             scaler = MinMaxScaler()
             scaled_X = scaler.fit_transform(x.copy())
-        case "maxabsscaler":
+        case "maxabsscaler": # no utilizar
             scaler = MaxAbsScaler()
             scaled_X = scaler.fit_transform(x.copy())
         case "robustscaler":
@@ -278,91 +251,63 @@ def standardize(x, *features, method="standardscaler"):
             scaled_X = scaler.fit_transform(x.copy())
     return scaled_X
 
+def cargar_datos_csv():
+    # Cargar datasets ya separados
+    df_train = pd.read_csv('../../data/raw/Argelia/dataset_train_argelia.csv')
+    df_val = pd.read_csv('../../data/raw/Argelia/dataset_val_argelia.csv')
+    df_test = pd.read_csv('../../data/raw/dataset_test_combined.csv')
+
+    # Preparar y limpiar los datasets
+    df_train = prepare_dataframe(df_algeria=df_train)
+    df_val = prepare_dataframe(df_algeria=df_val)
+    df_test = prepare_dataframe(df_algeria=df_test)
+
+    return df_train, df_val, df_test
+
+
 def Entrenar_Normal(data,feature_cols):
-    print("Entrenando Normal")
-    if data == '1':  # consta de 195 datos utilizables
-        x, y = load_algeria()
-        x, y = edit_data_algeria(x, y)
-        df = pd.concat([x, y], axis=1)
-    elif data == '0':  # consta de 415 datos utilizables
-        df = load_portugal()
-        x, y = edit_data_portugal(df)
-        df = pd.concat([x, y], axis=1)
-    elif data == '2':
-        x, y = load_algeria()
-        x, y = edit_data_algeria(x, y)
-        dfA = pd.concat([x, y], axis=1)
-        dfA = dfA.drop(columns=['BUI', 'FWI'])
+    """
+    Función para entrenamiento normal usando datasets ya separados.
+    Los datasets de train, val y test ya están separados en archivos CSV.
+    """
+    # Cargar datasets ya separados
+    df_train, df_val, df_test = cargar_datos_csv()
 
-        dfP = load_portugal()
-        x, y = edit_data_portugal(dfP)
-        dfP = pd.concat([x, y], axis=1)
-
-        df = pd.concat([dfA, dfP], ignore_index=True)
-
-
-    df= prepare_dataframe(df_algeria=df)
     class_col = 'Classes'
 
-    df_train_final, df_val_final, df_test_final = create_train_val_test_splits(
-        df_real=df,
-        df_synth=None,
-        class_col=class_col,
-        train_frac=0.70, val_frac=0.15, test_frac=0.15,
-        seed=42,
-        stratify_val_test=True
-    )
+    print("Tamaños finales -> Train:", len(df_train), "Val:", len(df_val), "Test:", len(df_test))
+    print("Train clases:\n", df_train['Classes'].value_counts())
+    print("Val clases:\n", df_val['Classes'].value_counts())
+    print("Test clases:\n", df_test['Classes'].value_counts())
 
-    print("Tamaños finales -> Train:", len(df_train_final), "Val:", len(df_val_final), "Test:", len(df_test_final))
-    print("Train clases:\n", df_train_final['Classes'].value_counts())
-    print("Val clases (solo reales):\n", df_val_final['Classes'].value_counts())
-    print("Test clases (solo reales):\n", df_test_final['Classes'].value_counts())
+    # Extraer features y labels
+    x_train = df_train[feature_cols].values
+    y_train = df_train[class_col].values
+    x_val = df_val[feature_cols].values
+    y_val = df_val[class_col].values
+    x_test = df_test[feature_cols].values
+    y_test = df_test[class_col].values
 
+    # Aplicar escalamiento
+    # Primero robustscaler
+    method="robustscaler"
+    x_train = standardize(x=x_train, method=method)
+    x_val = standardize(x=x_val, method=method)
+    x_test = standardize(x=x_test, method=method)
 
-    x_train = df_train_final[feature_cols].values
-    y_train = df_train_final[class_col].values
-    x_val = df_val_final[feature_cols].values
-    y_val = df_val_final[class_col].values
-    x_test = df_test_final[feature_cols].values
-    y_test = df_test_final[class_col].values
-
-    """
-    x_train = standardize (x=x_train)
-    y_train = standardize (x=y_train)
-    x_val = standardize(x=x_val)
-    y_val = standardize(x=y_val)
-    x_test = standardize(x=x_test)
-    y_test = standardize(x=y_test)
-    """
+    # Luego minmaxscaler
+    method="minmaxscaler"
+    x_train = standardize(x=x_train, method=method)
+    x_val = standardize(x=x_val, method=method)
+    x_test = standardize(x=x_test, method=method)
 
     return x_train, y_train, x_val, y_val, x_test, y_test
 
 def init_Data():
     from src.Sinteticos.Data_Augmentation import Data_Augmentation
-    while True:
-        data = input("Introdusca 1 si desea entrenar con Argelia, 0 para portugal,"
-                     "2 para entrenar con ambas: ")
-        if data in ['1', '0', '2']:
-            break
-        else:
-            print("Entrada inválida. Por favor, ingrese '1' o '0'.")
-            continue
-
-    while True:
-        Clases = input("Entrenar con todas las carteristicas '1';\n"
-                       "Entrenar solo con las carteristicas (rh, t , rain y ws) '0': ")
-        if Clases == '1':
-            if data == '1':
-                feature_cols=['temperature', 'rh', 'ws', 'rain', 'FFMC', 'DMC', 'DC', 'ISI', 'BUI', 'FWI']
-            elif data == '0' or data == '2':
-                feature_cols=['temperature', 'rh', 'ws', 'rain', 'FFMC', 'DMC', 'DC', 'ISI']
-            break
-        elif Clases == '0':
-            feature_cols= ['temperature', 'rh', 'ws', 'rain']
-            break
-        else:
-            print("Entrada inválida. Por favor, ingrese '1' o '0'.")
-            continue
+    data = '1'
+    feature_cols=['temperature', 'rh', 'ws', 'rain', 'FFMC', 'DMC', 'DC', 'ISI', 'BUI', 'FWI']
+    #feature_cols=['temperature', 'rh', 'ws', 'rain', 'FFMC', 'DMC', 'DC', 'ISI']
 
     while True:
         Sinteticos = input("¿Desa entrenar con datos sinteticos? S o N: ")
@@ -378,7 +323,7 @@ def init_Data():
             continue
 
 
-    return Clases,data, x_train, y_train, x_val, y_val, x_test, y_test
+    return data, x_train, y_train, x_val, y_val, x_test, y_test
 
 """
 ##################################################################
@@ -386,7 +331,7 @@ def init_Data():
 ##################################################################
 """
 
-
+"""
 def join_ds(X_algeria, X_portugal, y_algeria, y_portugal):
     X = pd.concat([X_algeria, X_portugal], axis=0, ignore_index=True)
     y = pd.concat([y_algeria, y_portugal], axis=0, ignore_index=True)
@@ -446,7 +391,7 @@ def encode_labels(y):
 def partition_torch(X, y, train_size):
     from sklearn.preprocessing import LabelEncoder
     from sklearn.model_selection import train_test_split
-    """Split dataset into data splits."""
+#    Split dataset into data splits.
     label_encoder = LabelEncoder()
     # Fit on train data
     y_encoded = label_encoder.fit_transform(y.values.ravel())
@@ -458,7 +403,7 @@ def partition_torch(X, y, train_size):
 def vae_partition_torch(X, y, train_size):
     # from sklearn.preprocessing import LabelEncoder
     from sklearn.model_selection import train_test_split
-    """Split dataset into data splits."""
+#    Split dataset into data splits.
     # label_encoder = LabelEncoder()
     # Fit on train data
     y_encoded = encode_labels(y)  # label_encoder.fit_transform(y)#.values.ravel())
@@ -474,8 +419,10 @@ def save_weights(model: "modelobject", fn: str):
 
 def encode_labels(y):
     from sklearn.preprocessing import LabelEncoder
-    """Split dataset into data splits."""
+#    Split dataset into data splits.
     label_encoder = LabelEncoder()
     # Fit on train data
     y_encoded = label_encoder.fit_transform(y)  # .values.ravel())
     return y_encoded
+
+    """

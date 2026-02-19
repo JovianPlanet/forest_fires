@@ -1,10 +1,43 @@
-torch
-pandas
-numpy
-scikit-learn
-xgboost
-ucimlrepo
-matplotlib
-tqdm
-scipy
-seaborn
+# ============================================================================
+# PYTORCH CON SOPORTE CUDA - CONFIGURACIÓN VERIFICADA
+# ============================================================================
+# Sistema verificado:
+# - GPU: NVIDIA GeForce RTX 3050 Laptop GPU (4GB, Compute 8.6)
+# - Driver NVIDIA: 581.80
+# - CUDA Toolkit: 13.0
+# - Python: 3.12.10
+#
+# INSTALACIÓN RECOMENDADA:
+# 1. Activar entorno virtual
+# 2. pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu121
+# 3. pip install -r requirements.txt (para el resto de dependencias)
+#
+# VERIFICACIÓN: Ejecutar src/models/gpu_test.py para comprobar funcionamiento
+# ============================================================================
+
+# PyTorch with CUDA support (Verified working versions for Python 3.12)
+# IMPORTANT: Install PyTorch with CUDA support using:
+# pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu121
+# Then install the rest with: pip install -r requirements.txt
+torch==2.5.1+cu121
+torchvision==0.20.1+cu121
+torchaudio==2.5.1+cu121
+
+# Data processing and analysis
+pandas>=2.2.0
+numpy>=1.26.0
+scipy>=1.11.0
+
+# Machine Learning
+scikit-learn>=1.4.0
+xgboost>=2.1.0
+optuna>=3.6.0
+
+# Data visualization
+matplotlib>=3.8.0
+seaborn>=0.13.0
+
+# Data sources and utilities
+ucimlrepo>=0.0.7
+tqdm>=4.66.0
+shap>=0.45.0

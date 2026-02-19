@@ -1,0 +1,277 @@
+<svg viewBox="0 0 1000 800" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <filter id="shadow">
+      <feDropShadow dx="0" dy="2" stdDeviation="2" flood-opacity="0.3"/>
+    </filter>
+    <marker id="arrowhead" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+      <polygon points="0 0, 8 3, 0 6" fill="#666" />
+    </marker>
+    <radialGradient id="neuronInput">
+      <stop offset="0%" style="stop-color:#5DADE2;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#2E86C1;stop-opacity:1" />
+    </radialGradient>
+    <radialGradient id="neuronHidden">
+      <stop offset="0%" style="stop-color:#AF7AC5;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#7D3C98;stop-opacity:1" />
+    </radialGradient>
+    <radialGradient id="neuronOutput">
+      <stop offset="0%" style="stop-color:#58D68D;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#28B463;stop-opacity:1" />
+    </radialGradient>
+  </defs>
+  
+  <!-- Title -->
+  <text x="500" y="35" font-family="Arial, sans-serif" font-size="24" font-weight="bold" text-anchor="middle" fill="#2C3E50">
+    Arquitectura de Red Neuronal MLP con Neuronas
+  </text>
+  
+  <!-- Layer Labels -->
+  <text x="120" y="80" font-family="Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="middle" fill="#2C3E50">
+    Entrada (10)
+  </text>
+  <text x="310" y="80" font-family="Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="middle" fill="#2C3E50">
+    Oculta 1 (46)
+  </text>
+  <text x="520" y="80" font-family="Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="middle" fill="#2C3E50">
+    Oculta 2 (92)
+  </text>
+  <text x="730" y="80" font-family="Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="middle" fill="#2C3E50">
+    Oculta 3 (46)
+  </text>
+  <text x="900" y="80" font-family="Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="middle" fill="#2C3E50">
+    Salida (1)
+  </text>
+  
+  <!-- Input Layer - 10 neurons -->
+  <g id="inputLayer">
+    <circle cx="120" cy="150" r="12" fill="url(#neuronInput)" stroke="#2874A6" stroke-width="2" filter="url(#shadow)"/>
+    <circle cx="120" cy="190" r="12" fill="url(#neuronInput)" stroke="#2874A6" stroke-width="2" filter="url(#shadow)"/>
+    <circle cx="120" cy="230" r="12" fill="url(#neuronInput)" stroke="#2874A6" stroke-width="2" filter="url(#shadow)"/>
+    <circle cx="120" cy="270" r="12" fill="url(#neuronInput)" stroke="#2874A6" stroke-width="2" filter="url(#shadow)"/>
+    <circle cx="120" cy="310" r="12" fill="url(#neuronInput)" stroke="#2874A6" stroke-width="2" filter="url(#shadow)"/>
+    <circle cx="120" cy="350" r="12" fill="url(#neuronInput)" stroke="#2874A6" stroke-width="2" filter="url(#shadow)"/>
+    <circle cx="120" cy="390" r="12" fill="url(#neuronInput)" stroke="#2874A6" stroke-width="2" filter="url(#shadow)"/>
+    <circle cx="120" cy="430" r="12" fill="url(#neuronInput)" stroke="#2874A6" stroke-width="2" filter="url(#shadow)"/>
+    <circle cx="120" cy="470" r="12" fill="url(#neuronInput)" stroke="#2874A6" stroke-width="2" filter="url(#shadow)"/>
+    <circle cx="120" cy="510" r="12" fill="url(#neuronInput)" stroke="#2874A6" stroke-width="2" filter="url(#shadow)"/>
+  </g>
+  
+  <!-- Hidden Layer 1 - sample of 46 neurons (showing 12) -->
+  <g id="hidden1Layer">
+    <circle cx="310" cy="140" r="11" fill="url(#neuronHidden)" stroke="#6C3483" stroke-width="2" filter="url(#shadow)"/>
+    <circle cx="310" cy="175" r="11" fill="url(#neuronHidden)" stroke="#6C3483" stroke-width="2" filter="url(#shadow)"/>
+    <circle cx="310" cy="210" r="11" fill="url(#neuronHidden)" stroke="#6C3483" stroke-width="2" filter="url(#shadow)"/>
+    <circle cx="310" cy="245" r="11" fill="url(#neuronHidden)" stroke="#6C3483" stroke-width="2" filter="url(#shadow)"/>
+    <circle cx="310" cy="280" r="11" fill="url(#neuronHidden)" stroke="#6C3483" stroke-width="2" filter="url(#shadow)"/>
+    <circle cx="310" cy="315" r="11" fill="url(#neuronHidden)" stroke="#6C3483" stroke-width="2" filter="url(#shadow)"/>
+    
+    <!-- Dots indicating more neurons -->
+    <text x="310" y="355" font-family="Arial, sans-serif" font-size="20" font-weight="bold" text-anchor="middle" fill="#6C3483">⋮</text>
+    
+    <circle cx="310" cy="385" r="11" fill="url(#neuronHidden)" stroke="#6C3483" stroke-width="2" filter="url(#shadow)"/>
+    <circle cx="310" cy="420" r="11" fill="url(#neuronHidden)" stroke="#6C3483" stroke-width="2" filter="url(#shadow)"/>
+    <circle cx="310" cy="455" r="11" fill="url(#neuronHidden)" stroke="#6C3483" stroke-width="2" filter="url(#shadow)"/>
+    <circle cx="310" cy="490" r="11" fill="url(#neuronHidden)" stroke="#6C3483" stroke-width="2" filter="url(#shadow)"/>
+    <circle cx="310" cy="525" r="11" fill="url(#neuronHidden)" stroke="#6C3483" stroke-width="2" filter="url(#shadow)"/>
+  </g>
+  
+  <!-- Hidden Layer 2 - sample of 92 neurons (showing 14) -->
+  <g id="hidden2Layer">
+    <circle cx="520" cy="130" r="11" fill="url(#neuronHidden)" stroke="#6C3483" stroke-width="2" filter="url(#shadow)"/>
+    <circle cx="520" cy="162" r="11" fill="url(#neuronHidden)" stroke="#6C3483" stroke-width="2" filter="url(#shadow)"/>
+    <circle cx="520" cy="194" r="11" fill="url(#neuronHidden)" stroke="#6C3483" stroke-width="2" filter="url(#shadow)"/>
+    <circle cx="520" cy="226" r="11" fill="url(#neuronHidden)" stroke="#6C3483" stroke-width="2" filter="url(#shadow)"/>
+    <circle cx="520" cy="258" r="11" fill="url(#neuronHidden)" stroke="#6C3483" stroke-width="2" filter="url(#shadow)"/>
+    <circle cx="520" cy="290" r="11" fill="url(#neuronHidden)" stroke="#6C3483" stroke-width="2" filter="url(#shadow)"/>
+    <circle cx="520" cy="322" r="11" fill="url(#neuronHidden)" stroke="#6C3483" stroke-width="2" filter="url(#shadow)"/>
+    
+    <!-- Dots indicating more neurons -->
+    <text x="520" y="360" font-family="Arial, sans-serif" font-size="20" font-weight="bold" text-anchor="middle" fill="#6C3483">⋮</text>
+    
+    <circle cx="520" cy="388" r="11" fill="url(#neuronHidden)" stroke="#6C3483" stroke-width="2" filter="url(#shadow)"/>
+    <circle cx="520" cy="420" r="11" fill="url(#neuronHidden)" stroke="#6C3483" stroke-width="2" filter="url(#shadow)"/>
+    <circle cx="520" cy="452" r="11" fill="url(#neuronHidden)" stroke="#6C3483" stroke-width="2" filter="url(#shadow)"/>
+    <circle cx="520" cy="484" r="11" fill="url(#neuronHidden)" stroke="#6C3483" stroke-width="2" filter="url(#shadow)"/>
+    <circle cx="520" cy="516" r="11" fill="url(#neuronHidden)" stroke="#6C3483" stroke-width="2" filter="url(#shadow)"/>
+    <circle cx="520" cy="548" r="11" fill="url(#neuronHidden)" stroke="#6C3483" stroke-width="2" filter="url(#shadow)"/>
+  </g>
+  
+  <!-- Hidden Layer 3 - sample of 46 neurons (showing 12) -->
+  <g id="hidden3Layer">
+    <circle cx="730" cy="140" r="11" fill="url(#neuronHidden)" stroke="#6C3483" stroke-width="2" filter="url(#shadow)"/>
+    <circle cx="730" cy="175" r="11" fill="url(#neuronHidden)" stroke="#6C3483" stroke-width="2" filter="url(#shadow)"/>
+    <circle cx="730" cy="210" r="11" fill="url(#neuronHidden)" stroke="#6C3483" stroke-width="2" filter="url(#shadow)"/>
+    <circle cx="730" cy="245" r="11" fill="url(#neuronHidden)" stroke="#6C3483" stroke-width="2" filter="url(#shadow)"/>
+    <circle cx="730" cy="280" r="11" fill="url(#neuronHidden)" stroke="#6C3483" stroke-width="2" filter="url(#shadow)"/>
+    <circle cx="730" cy="315" r="11" fill="url(#neuronHidden)" stroke="#6C3483" stroke-width="2" filter="url(#shadow)"/>
+    
+    <!-- Dots indicating more neurons -->
+    <text x="730" y="355" font-family="Arial, sans-serif" font-size="20" font-weight="bold" text-anchor="middle" fill="#6C3483">⋮</text>
+    
+    <circle cx="730" cy="385" r="11" fill="url(#neuronHidden)" stroke="#6C3483" stroke-width="2" filter="url(#shadow)"/>
+    <circle cx="730" cy="420" r="11" fill="url(#neuronHidden)" stroke="#6C3483" stroke-width="2" filter="url(#shadow)"/>
+    <circle cx="730" cy="455" r="11" fill="url(#neuronHidden)" stroke="#6C3483" stroke-width="2" filter="url(#shadow)"/>
+    <circle cx="730" cy="490" r="11" fill="url(#neuronHidden)" stroke="#6C3483" stroke-width="2" filter="url(#shadow)"/>
+    <circle cx="730" cy="525" r="11" fill="url(#neuronHidden)" stroke="#6C3483" stroke-width="2" filter="url(#shadow)"/>
+  </g>
+  
+  <!-- Output Layer - 1 neuron -->
+  <g id="outputLayer">
+    <circle cx="900" cy="330" r="14" fill="url(#neuronOutput)" stroke="#1E8449" stroke-width="2.5" filter="url(#shadow)"/>
+  </g>
+  
+  <!-- Connections from Input to Hidden1 (sample) -->
+  <g opacity="0.15">
+    <line x1="132" y1="150" x2="298" y2="140" stroke="#666" stroke-width="0.5"/>
+    <line x1="132" y1="150" x2="298" y2="280" stroke="#666" stroke-width="0.5"/>
+    <line x1="132" y1="150" x2="298" y2="490" stroke="#666" stroke-width="0.5"/>
+    <line x1="132" y1="310" x2="298" y2="140" stroke="#666" stroke-width="0.5"/>
+    <line x1="132" y1="310" x2="298" y2="315" stroke="#666" stroke-width="0.5"/>
+    <line x1="132" y1="310" x2="298" y2="525" stroke="#666" stroke-width="0.5"/>
+    <line x1="132" y1="510" x2="298" y2="140" stroke="#666" stroke-width="0.5"/>
+    <line x1="132" y1="510" x2="298" y2="315" stroke="#666" stroke-width="0.5"/>
+    <line x1="132" y1="510" x2="298" y2="525" stroke="#666" stroke-width="0.5"/>
+  </g>
+  
+  <!-- Connections from Hidden1 to Hidden2 (sample) -->
+  <g opacity="0.12">
+    <line x1="321" y1="140" x2="508" y2="130" stroke="#666" stroke-width="0.5"/>
+    <line x1="321" y1="140" x2="508" y2="322" stroke="#666" stroke-width="0.5"/>
+    <line x1="321" y1="315" x2="508" y2="130" stroke="#666" stroke-width="0.5"/>
+    <line x1="321" y1="315" x2="508" y2="322" stroke="#666" stroke-width="0.5"/>
+    <line x1="321" y1="315" x2="508" y2="548" stroke="#666" stroke-width="0.5"/>
+    <line x1="321" y1="525" x2="508" y2="290" stroke="#666" stroke-width="0.5"/>
+    <line x1="321" y1="525" x2="508" y2="548" stroke="#666" stroke-width="0.5"/>
+  </g>
+  
+  <!-- Connections from Hidden2 to Hidden3 (sample) -->
+  <g opacity="0.12">
+    <line x1="531" y1="130" x2="718" y2="140" stroke="#666" stroke-width="0.5"/>
+    <line x1="531" y1="130" x2="718" y2="315" stroke="#666" stroke-width="0.5"/>
+    <line x1="531" y1="322" x2="718" y2="140" stroke="#666" stroke-width="0.5"/>
+    <line x1="531" y1="322" x2="718" y2="315" stroke="#666" stroke-width="0.5"/>
+    <line x1="531" y1="322" x2="718" y2="525" stroke="#666" stroke-width="0.5"/>
+    <line x1="531" y1="548" x2="718" y2="280" stroke="#666" stroke-width="0.5"/>
+    <line x1="531" y1="548" x2="718" y2="525" stroke="#666" stroke-width="0.5"/>
+  </g>
+  
+  <!-- Connections from Hidden3 to Output (sample) -->
+  <g opacity="0.2">
+    <line x1="741" y1="140" x2="886" y2="330" stroke="#666" stroke-width="0.8"/>
+    <line x1="741" y1="210" x2="886" y2="330" stroke="#666" stroke-width="0.8"/>
+    <line x1="741" y1="280" x2="886" y2="330" stroke="#666" stroke-width="0.8"/>
+    <line x1="741" y1="315" x2="886" y2="330" stroke="#666" stroke-width="0.8"/>
+    <line x1="741" y1="385" x2="886" y2="330" stroke="#666" stroke-width="0.8"/>
+    <line x1="741" y1="455" x2="886" y2="330" stroke="#666" stroke-width="0.8"/>
+    <line x1="741" y1="525" x2="886" y2="330" stroke="#666" stroke-width="0.8"/>
+  </g>
+  
+  <!-- Process boxes between layers -->
+  <!-- Between Input and Hidden1 -->
+  <g filter="url(#shadow)">
+    <rect x="175" y="590" width="110" height="80" rx="6" fill="#E8DAEF" stroke="#AF7AC5" stroke-width="2"/>
+    <text x="230" y="610" font-family="Arial, sans-serif" font-size="11" font-weight="bold" text-anchor="middle" fill="#6C3483">
+      Transformación
+    </text>
+    <text x="230" y="628" font-family="Arial, sans-serif" font-size="9" text-anchor="middle" fill="#6C3483">
+      BatchNorm
+    </text>
+    <text x="230" y="643" font-family="Arial, sans-serif" font-size="9" text-anchor="middle" fill="#6C3483">
+      LeakyReLU(0.2)
+    </text>
+    <text x="230" y="658" font-family="Arial, sans-serif" font-size="9" text-anchor="middle" fill="#6C3483">
+      Dropout(0.3)
+    </text>
+  </g>
+  
+  <!-- Between Hidden1 and Hidden2 -->
+  <g filter="url(#shadow)">
+    <rect x="365" y="590" width="110" height="80" rx="6" fill="#E8DAEF" stroke="#AF7AC5" stroke-width="2"/>
+    <text x="420" y="610" font-family="Arial, sans-serif" font-size="11" font-weight="bold" text-anchor="middle" fill="#6C3483">
+      Transformación
+    </text>
+    <text x="420" y="628" font-family="Arial, sans-serif" font-size="9" text-anchor="middle" fill="#6C3483">
+      BatchNorm
+    </text>
+    <text x="420" y="643" font-family="Arial, sans-serif" font-size="9" text-anchor="middle" fill="#6C3483">
+      LeakyReLU(0.2)
+    </text>
+    <text x="420" y="658" font-family="Arial, sans-serif" font-size="9" text-anchor="middle" fill="#6C3483">
+      Dropout(0.3)
+    </text>
+  </g>
+  
+  <!-- Between Hidden2 and Hidden3 -->
+  <g filter="url(#shadow)">
+    <rect x="575" y="590" width="110" height="80" rx="6" fill="#E8DAEF" stroke="#AF7AC5" stroke-width="2"/>
+    <text x="630" y="610" font-family="Arial, sans-serif" font-size="11" font-weight="bold" text-anchor="middle" fill="#6C3483">
+      Transformación
+    </text>
+    <text x="630" y="628" font-family="Arial, sans-serif" font-size="9" text-anchor="middle" fill="#6C3483">
+      BatchNorm
+    </text>
+    <text x="630" y="643" font-family="Arial, sans-serif" font-size="9" text-anchor="middle" fill="#6C3483">
+      LeakyReLU(0.2)
+    </text>
+    <text x="630" y="658" font-family="Arial, sans-serif" font-size="9" text-anchor="middle" fill="#6C3483">
+      Dropout(0.3)
+    </text>
+  </g>
+  
+  <!-- Between Hidden3 and Output -->
+  <g filter="url(#shadow)">
+    <rect x="775" y="600" width="110" height="60" rx="6" fill="#D5F4E6" stroke="#58D68D" stroke-width="2"/>
+    <text x="830" y="620" font-family="Arial, sans-serif" font-size="11" font-weight="bold" text-anchor="middle" fill="#1E8449">
+      Salida
+    </text>
+    <text x="830" y="638" font-family="Arial, sans-serif" font-size="9" text-anchor="middle" fill="#1E8449">
+      Logits
+    </text>
+    <text x="830" y="653" font-family="Arial, sans-serif" font-size="9" text-anchor="middle" fill="#1E8449">
+      (sin activación)
+    </text>
+  </g>
+  
+  <!-- Loss Function -->
+  <g filter="url(#shadow)">
+    <rect x="350" y="700" width="300" height="70" rx="8" fill="#E74C3C" stroke="#C0392B" stroke-width="2"/>
+    <text x="500" y="725" font-family="Arial, sans-serif" font-size="14" font-weight="bold" text-anchor="middle" fill="white">
+      Función de Pérdida
+    </text>
+    <text x="500" y="745" font-family="Arial, sans-serif" font-size="12" text-anchor="middle" fill="white">
+      BCEWithLogitsLoss
+    </text>
+    <text x="500" y="762" font-family="Arial, sans-serif" font-size="9" text-anchor="middle" fill="#FADBD8">
+      Binary Cross-Entropy con estabilidad numérica
+    </text>
+  </g>
+  
+  <!-- Legend -->
+  <g>
+    <rect x="20" y="590" width="140" height="120" rx="6" fill="#F8F9FA" stroke="#BDC3C7" stroke-width="1.5"/>
+    <text x="90" y="610" font-family="Arial, sans-serif" font-size="12" font-weight="bold" text-anchor="middle" fill="#2C3E50">
+      Leyenda
+    </text>
+    
+    <circle cx="35" cy="630" r="8" fill="url(#neuronInput)" stroke="#2874A6" stroke-width="1.5"/>
+    <text x="50" y="635" font-family="Arial, sans-serif" font-size="10" fill="#34495E">Entrada</text>
+    
+    <circle cx="35" cy="655" r="8" fill="url(#neuronHidden)" stroke="#6C3483" stroke-width="1.5"/>
+    <text x="50" y="660" font-family="Arial, sans-serif" font-size="10" fill="#34495E">Oculta</text>
+    
+    <circle cx="35" cy="680" r="8" fill="url(#neuronOutput)" stroke="#1E8449" stroke-width="1.5"/>
+    <text x="50" y="685" font-family="Arial, sans-serif" font-size="10" fill="#34495E">Salida</text>
+    
+    <text x="30" y="705" font-family="Arial, sans-serif" font-size="9" fill="#7F8C8D" font-style="italic">
+      ⋮ Representa más
+    </text>
+    <text x="35" y="718" font-family="Arial, sans-serif" font-size="9" fill="#7F8C8D" font-style="italic">
+      neuronas
+    </text>
+  </g>
+  
+  <!-- Footer -->
+  <text x="500" y="790" font-family="Arial, sans-serif" font-size="10" text-anchor="middle" fill="#7F8C8D" font-style="italic">
+    Red neuronal completamente conectada (Fully Connected) - Cada neurona se conecta con todas las de la siguiente capa
+  </text>
+</svg>

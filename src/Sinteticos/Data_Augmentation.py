@@ -464,29 +464,8 @@ def Data_Augmentation(data='1', feature_cols=None):
     import src.utils.utils as utils
     #------------Import df or x,y----------
     if data == '1': #consta de 195 datos utilizables
-        x,y=utils.load_algeria()
-        x,y=utils.edit_data_algeria(x,y)
-        df = pd.concat([x,y], axis=1)
-        print(f"--------\n\n{df.info()}")
-        print(df['Classes'].value_counts())
-    elif data == '0': #consta de 415 datos utilizables
-        df = utils.load_portugal()
-        x,y =utils.edit_data_portugal(df)
-        df = pd.concat([x, y], axis=1)
-        print(f"--------\n\n{df.info()}")
-        print(df['Classes'].value_counts())
-    elif data == '2':
-        x, y = utils.load_algeria()
-        x, y = utils.edit_data_algeria(x, y)
-        dfA = pd.concat([x, y], axis=1)
-        dfA = dfA.drop(columns=['BUI', 'FWI'])
-
-        dfP = utils.load_portugal()
-        x, y = utils.edit_data_portugal(dfP)
-        dfP = utils.pd.concat([x, y], axis=1)
-
-        df = pd.concat([dfA, dfP], ignore_index=True)
-
+        df_train, df_val, df_test = utils.cargar_datos_csv()
+        df = pd.concat([df_train, df_val], axis=0)  # axis=0 para concatenar filas
         print(f"--------\n\n{df.info()}")
         print(df['Classes'].value_counts())
 
@@ -496,7 +475,7 @@ def Data_Augmentation(data='1', feature_cols=None):
     latent_dim = 4
     batch_size = 32
     epochs = 200
-    n_per_class = 4000    # 325 fire + 325 not fire = 650 sintéticos
+    n_per_class = 4000# 325 fire + 325 not fire = 650 sintéticos
     # ----------------------------------------------
 
     # 1) preparar df
@@ -533,15 +512,19 @@ def Data_Augmentation(data='1', feature_cols=None):
     print("Sintéticos generados (post):", len(df_synth_post))
     print(df_synth_post['Classes'].value_counts())
 
-    # 7) Crear splits finales (70% train / 15% val / 15% test) CONDICION: val/test SOLO reales
-    # df contiene TODOS los reales originales (train + val en tu flujo antiguo). Usamos df (pre-split) como df_real.
-    df_train_final, df_val_final, df_test_final = utils.create_train_val_test_splits(
-        df_real=df,
+    # 7) Cargar datasets ya separados y agregar sintéticos solo al entrenamiento
+    
+    # Preparar y limpiar los datasets df_train, df_val, df_test
+    df_train_real = utils.prepare_dataframe(df_algeria=df_train)
+    df_val_final = utils.prepare_dataframe(df_algeria=df_val)
+    df_test_final = utils.prepare_dataframe(df_algeria=df_test)
+
+    # Agregar datos sintéticos al dataset de entrenamiento
+    df_train_final = utils.add_synthetic_to_training(
+        df_train_real=df_train_real,
         df_synth=df_synth_post,
         class_col=class_col,
-        train_frac=0.70, val_frac=0.15, test_frac=0.15,
-        seed=42,
-        stratify_val_test=True
+        seed=42
     )
 
     print("Tamaños finales -> Train:", len(df_train_final), "Val:", len(df_val_final), "Test:", len(df_test_final))
@@ -550,25 +533,27 @@ def Data_Augmentation(data='1', feature_cols=None):
     print("Test clases (solo reales):\n", df_test_final['Classes'].value_counts())
 
     # 8) Preparar X,y para el entrenamiento del modelo final
-    X_train_final = df_train_final[feature_cols].values
+    x_train_final = df_train_final[feature_cols].values
     y_train_final = df_train_final[class_col].values
-    X_val_final = df_val_final[feature_cols].values
+    x_val_final = df_val_final[feature_cols].values
     y_val_final = df_val_final[class_col].values
-    X_test_final = df_test_final[feature_cols].values
+    x_test_final = df_test_final[feature_cols].values
     y_test_final = df_test_final[class_col].values
 
-    """
-    X_train_final = utils.standardize(x=X_train_final)
-    y_train_final = utils.standardize(x=y_train_final)
-    X_val_final = utils.standardize(x=X_val_final)
-    y_val_final = utils.standardize(x=y_val_final)
-    X_test_final = utils.standardize(x=X_test_final)
-    y_test_final = utils.standardize(x=y_test_final)
-    """
 
-    """
+    method= "robustscaler"
+    x_train_final = utils.standardize(x=x_train_final, method=method)
+    x_val_final = utils.standardize(x=x_val_final, method=method)
+    x_test_final = utils.standardize(x=x_test_final, method=method)
+
+    method= "minmaxscaler"
+    x_train_final = utils.standardize(x=x_train_final, method=method)
+    x_val_final = utils.standardize(x=x_val_final, method=method)
+    x_test_final = utils.standardize(x=x_test_final, method=method)
+
+
     # 8) Generar reporte PDF y CSV de los datos sinteticos
-    
+    """
     
     from datetime import datetime
 
@@ -581,6 +566,8 @@ def Data_Augmentation(data='1', feature_cols=None):
         base_path = "../../data/processed/argelia"
     elif data == '0':
         base_path = "../../data/processed/portugal"
+    elif data == '2':
+        base_path = "../../data/processed/Argelia_Portugal"
     else:
         raise ValueError("El valor de 'data' debe ser '0' o '1'.")
 
@@ -605,10 +592,9 @@ def Data_Augmentation(data='1', feature_cols=None):
 
     print("✅ CSVs guardados (train/val/test).")
     print(f"📂 Carpeta de salida: {os.path.normpath(output_root)}")
+    
     """
-
-
-    return X_train_final, y_train_final, X_val_final, y_val_final, X_test_final, y_test_final
+    return x_train_final, y_train_final, x_val_final, y_val_final, x_test_final, y_test_final
 
 
 if __name__ == "__main__":
