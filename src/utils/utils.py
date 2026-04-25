@@ -80,6 +80,8 @@ Cargar y sanear datos
 Supongamos que: df_algeria contiene todo (incluye 'Classes')
 O bien: x (DataFrame) y y (Series) ya existen en memoria.
 """
+
+#Utils.py
 def prepare_dataframe(df_algeria=None, x=None, y=None, class_col='Classes', drop_unknown_labels=True):
     """
     Prepara y limpia el DataFrame de entrada.
@@ -232,24 +234,25 @@ def add_synthetic_to_training(df_train_real, df_synth=None,
     
     return df_train_final
 
-def standardize(x, *features, method="standardscaler"):
-    from sklearn.preprocessing import MinMaxScaler, StandardScaler, MaxAbsScaler, RobustScaler
-    features = [item for item in features]
-    scaled_X = []
-    match method:
-        case "standardscaler":
-            scaler = StandardScaler()
-            scaled_X = scaler.fit_transform(x.copy())
-        case "minmaxscaler":
-            scaler = MinMaxScaler()
-            scaled_X = scaler.fit_transform(x.copy())
-        case "maxabsscaler": # no utilizar
-            scaler = MaxAbsScaler()
-            scaled_X = scaler.fit_transform(x.copy())
-        case "robustscaler":
-            scaler = RobustScaler()
-            scaled_X = scaler.fit_transform(x.copy())
-    return scaled_X
+
+def standardize(x, method="standardscaler"):
+    """
+    Ajusta un scaler SOLO con x (debe ser x_train) y transforma.
+    Retorna (x_scaled, scaler) para poder reutilizar el scaler en val y test.
+    """
+    from sklearn.preprocessing import MinMaxScaler, StandardScaler, RobustScaler
+
+    scalers = {
+        "standardscaler": StandardScaler,
+        "minmaxscaler": MinMaxScaler,
+        "robustscaler": RobustScaler,
+    }
+    if method not in scalers:
+        raise ValueError(f"Método desconocido: '{method}'. Opciones: {list(scalers.keys())}")
+
+    scaler = scalers[method]()
+    x_scaled = scaler.fit_transform(x.copy())
+    return x_scaled, scaler # ← retorna también el scaler
 
 def cargar_datos_csv():
     # Cargar datasets ya separados
@@ -265,22 +268,18 @@ def cargar_datos_csv():
     return df_train, df_val, df_test
 
 
-def Entrenar_Normal(data,feature_cols):
-    """
-    Función para entrenamiento normal usando datasets ya separados.
-    Los datasets de train, val y test ya están separados en archivos CSV.
-    """
-    # Cargar datasets ya separados
+def Entrenar_Normal(data, feature_cols):
+
     df_train, df_val, df_test = cargar_datos_csv()
 
     class_col = 'Classes'
 
-    print("Tamaños finales -> Train:", len(df_train), "Val:", len(df_val), "Test:", len(df_test))
-    print("Train clases:\n", df_train['Classes'].value_counts())
-    print("Val clases:\n", df_val['Classes'].value_counts())
-    print("Test clases:\n", df_test['Classes'].value_counts())
+    print("Tamaños finales -> Train:", len(df_train),
+          "Val:", len(df_val), "Test:", len(df_test))
+    print("Train clases:\n", df_train[class_col].value_counts())
+    print("Val clases:\n", df_val[class_col].value_counts())
+    print("Test clases:\n", df_test[class_col].value_counts())
 
-    # Extraer features y labels
     x_train = df_train[feature_cols].values
     y_train = df_train[class_col].values
     x_val = df_val[feature_cols].values
@@ -288,42 +287,52 @@ def Entrenar_Normal(data,feature_cols):
     x_test = df_test[feature_cols].values
     y_test = df_test[class_col].values
 
-    # Aplicar escalamiento
-    # Primero robustscaler
-    method="robustscaler"
-    x_train = standardize(x=x_train, method=method)
-    x_val = standardize(x=x_val, method=method)
-    x_test = standardize(x=x_test, method=method)
+    # --- Fit SOLO en train, transform en val y test ---
+    x_train, scaler_robust = standardize(x=x_train, method="robustscaler")
+    x_val = scaler_robust.transform(x_val)
+    x_test = scaler_robust.transform(x_test)
 
-    # Luego minmaxscaler
-    method="minmaxscaler"
-    x_train = standardize(x=x_train, method=method)
-    x_val = standardize(x=x_val, method=method)
-    x_test = standardize(x=x_test, method=method)
+    x_train, scaler_minmax = standardize(x=x_train, method="minmaxscaler")
+    x_val = scaler_minmax.transform(x_val)
+    x_test = scaler_minmax.transform(x_test)
 
-    return x_train, y_train, x_val, y_val, x_test, y_test
+    return x_train, y_train, x_val, y_val, x_test, y_test, scaler_robust, scaler_minmax
+
 
 def init_Data():
     from src.Sinteticos.Data_Augmentation import Data_Augmentation
+
     data = '1'
-    feature_cols=['temperature', 'rh', 'ws', 'rain', 'FFMC', 'DMC', 'DC', 'ISI', 'BUI', 'FWI']
-    #feature_cols=['temperature', 'rh', 'ws', 'rain', 'FFMC', 'DMC', 'DC', 'ISI']
+    feature_cols = ['temperature', 'rh', 'ws', 'rain', 'FFMC', 'DMC', 'DC', 'ISI']
 
     while True:
-        Sinteticos = input("¿Desa entrenar con datos sinteticos? S o N: ")
+        Sinteticos = input("¿Desea entrenar con datos sintéticos? S o N: ").strip().lower()
 
-        if Sinteticos.lower() == 's':
-            x_train, y_train, x_val, y_val, x_test, y_test = Data_Augmentation(data,feature_cols)
+        if Sinteticos == 's':
+            (x_train, y_train,
+             x_val, y_val,
+             x_test, y_test,
+             x_synth, y_synth,
+             scaler_robust, scaler_minmax) = Data_Augmentation(data, feature_cols)
             break
-        if Sinteticos.lower() == 'n':
-            x_train, y_train, x_val, y_val, x_test, y_test = Entrenar_Normal(data, feature_cols)
+
+        elif Sinteticos == 'n':
+            (x_train, y_train,
+             x_val, y_val,
+             x_test, y_test,
+             scaler_robust, scaler_minmax) = Entrenar_Normal(data, feature_cols)
+            x_synth, y_synth = None, None
             break
+
         else:
             print("Entrada inválida. Por favor, ingrese 'S' o 'N'.")
-            continue
 
-
-    return data, x_train, y_train, x_val, y_val, x_test, y_test
+    return (data,
+            x_train, y_train,
+            x_val, y_val,
+            x_test, y_test,
+            x_synth, y_synth,
+            scaler_robust, scaler_minmax)
 
 """
 ##################################################################

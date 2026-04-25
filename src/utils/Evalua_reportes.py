@@ -12,12 +12,19 @@ import json
 
 # --- Funciones de Métricas y Evaluación ---
 def calculate_metrics(y_true, y_pred, y_proba):
-    """Calcula métricas: accuracy, f1, AUC, precision, recall, especificidad"""
+    """
+    Calcula métricas: accuracy, f1, AUC, precision, recall, especificidad.
+
+    CORRECCIÓN: ahora incluye y_true en el dict de retorno para que
+    save_reports() siempre pueda generar las curvas ROC y PR,
+    independientemente de desde dónde se llame (train_mlp o
+    run_synthetic_analysis).
+    """
     acc = accuracy_score(y_true, y_pred)
-    f1 = f1_score(y_true, y_pred)
+    f1 = f1_score(y_true, y_pred, zero_division=0)
     auc = roc_auc_score(y_true, y_proba)
-    precision = precision_score(y_true, y_pred)
-    recall = recall_score(y_true, y_pred)
+    precision = precision_score(y_true, y_pred, zero_division=0)
+    recall = recall_score(y_true, y_pred, zero_division=0)
 
     cm = confusion_matrix(y_true, y_pred)
     TN, FP, FN, TP = cm.ravel()
@@ -31,8 +38,9 @@ def calculate_metrics(y_true, y_pred, y_proba):
         "recall": recall,
         "specificity": specificity,
         "cm": cm,
-        "report": classification_report(y_true, y_pred),
-        "y_proba": y_proba
+        "report": classification_report(y_true, y_pred, zero_division=0),
+        "y_true": y_true,  # ← CORRECCIÓN: siempre presente
+        "y_proba": y_proba,
     }
 
 
@@ -60,14 +68,16 @@ def evaluate_model(model, dataloader, device):
 
 
 def save_reports(metrics_val, metrics_test, reports_dir, config, data, NombreTXT,
-                 title, model_name,Clases=None):
+                 title, model_name, Clases=None):
+
     if data == '0':
         data = 'Portugal'
     elif data == '1':
         data = 'Argelia'
-    elif data== '2':
+    elif data == '2':
         data = 'Portugal + Argelia'
-    else: data=''
+    else:
+        data = ''
 
     os.makedirs(reports_dir, exist_ok=True)
     metrics_filename = os.path.join(reports_dir, NombreTXT)
@@ -89,20 +99,22 @@ def save_reports(metrics_val, metrics_test, reports_dir, config, data, NombreTXT
             except Exception:
                 return repr(v)
 
+    # ── TXT de métricas ──────────────────────────────────────────────────────
     with open(metrics_filename, 'w', encoding='utf-8') as f:
         f.write(title)
         f.write(f"Base de datos utilizada: {data}\n\n")
         if Clases == '0':
-            f.write(f"Clases utilizadas: 'temperature', 'rh', 'ws', 'rain'\n\n")
+            f.write("Clases utilizadas: 'temperature', 'rh', 'ws', 'rain'\n\n")
         try:
-            f.write("Hiperparámetros: " + json.dumps(config, ensure_ascii=False, indent=2, default=str) + "\n")
+            f.write("Hiperparámetros: " + json.dumps(
+                config, ensure_ascii=False, indent=2, default=str) + "\n")
         except Exception:
             f.write(f"Hiperparámetros: {str(config)}\n")
 
-        # ----- VALIDACIÓN -----
+        # VALIDACIÓN
         f.write("\n--- VALIDACIÓN ---\n")
         for k, v in metrics_val.items():
-            if k in ['cm', 'report', 'y_true', 'y_proba']:
+            if k in ('cm', 'report', 'y_true', 'y_proba'):
                 continue
             f.write(f"{k.capitalize()}: {_format_value(v)}\n")
         f.write("\nReporte de clasificación (VALIDACIÓN):\n")
@@ -110,10 +122,10 @@ def save_reports(metrics_val, metrics_test, reports_dir, config, data, NombreTXT
         f.write("\nMatriz de confusión (VALIDACIÓN):\n")
         f.write(np.array2string(metrics_val.get('cm', np.array([]))))
 
-        # ----- TEST -----
+        # TEST
         f.write("\n\n--- TEST ---\n")
         for k, v in metrics_test.items():
-            if k in ['cm', 'report', 'y_true', 'y_proba']:
+            if k in ('cm', 'report', 'y_true', 'y_proba'):
                 continue
             f.write(f"{k.capitalize()}: {_format_value(v)}\n")
         f.write("\nReporte de clasificación (TEST):\n")
@@ -123,90 +135,145 @@ def save_reports(metrics_val, metrics_test, reports_dir, config, data, NombreTXT
 
     print(f"\nMétricas guardadas en: {metrics_filename}")
 
-    # === VALIDACIÓN ===
-    cm = metrics_val.get('cm')
-    if cm is not None:
-        plt.figure(figsize=(6, 5))
-        sns.heatmap(cm, annot=True, fmt="d", cmap="Blues",
-                    xticklabels=["No Fire", "Fire"], yticklabels=["No Fire", "Fire"])
-        plt.xlabel("Predicción")
-        plt.ylabel("Real")
-        plt.title(f"Matriz de confusión (VALIDACIÓN) - {model_name}")
-        plt.savefig(os.path.join(reports_dir, f"{model_name.lower()}_confusion_matrix_val.png"))
-        plt.close()
-
-    y_true = metrics_val.get('y_true')
-    y_proba = metrics_val.get('y_proba')
-    if y_true is not None and y_proba is not None:
-        y_true = np.array(y_true)
-        y_proba = np.array(y_proba)
+    # ── Helper interno ───────────────────────────────────────────────────────
+    def _save_fig(fig_path):
+        """Guarda y cierra la figura activa; imprime éxito o error."""
         try:
+            plt.savefig(fig_path)
+            print(f"  ✅ Gráfica guardada: {fig_path}")
+        except Exception as e:
+            print(f"  ❌ Error al guardar {fig_path}: {e}")
+        finally:
+            plt.close()
+
+    # ── VALIDACIÓN — Matriz de confusión ────────────────────────────────────
+    try:
+        cm = metrics_val.get('cm')
+        if cm is None:
+            print("⚠️  [VAL] cm es None — se omite matriz de confusión")
+        else:
+            cm = np.array(cm)
+            print(f"  DEBUG [VAL] cm shape: {cm.shape}, dtype: {cm.dtype}")
+            plt.figure(figsize=(6, 5))
+            sns.heatmap(cm, annot=True, fmt="d", cmap="Blues",
+                        xticklabels=["No Fire", "Fire"],
+                        yticklabels=["No Fire", "Fire"])
+            plt.xlabel("Predicción")
+            plt.ylabel("Real")
+            plt.title(f"Matriz de confusión (VALIDACIÓN) - {model_name}")
+            _save_fig(os.path.join(reports_dir,
+                                   f"{model_name.lower()}_confusion_matrix_val.svg"))
+    except Exception as e:
+        print(f"❌ Error en CM VAL: {e}")
+
+    # ── VALIDACIÓN — Curvas ROC y PR ─────────────────────────────────────────
+    try:
+        y_true  = metrics_val.get('y_true')
+        y_proba = metrics_val.get('y_proba')
+
+        print(f"  DEBUG [VAL] y_true  type={type(y_true)},  "
+              f"value={None if y_true  is None else y_true[:5]}")
+        print(f"  DEBUG [VAL] y_proba type={type(y_proba)}, "
+              f"value={None if y_proba is None else y_proba[:5]}")
+
+        if y_true is None or y_proba is None:
+            print("⚠️  [VAL] y_true o y_proba es None — se omiten curvas ROC/PR")
+        else:
+            y_true  = np.array(y_true).ravel()
+            y_proba = np.array(y_proba).ravel()
+
             auc = float(metrics_val.get('auc', roc_auc_score(y_true, y_proba)))
-        except Exception:
-            auc = None
 
-        fpr, tpr, _ = roc_curve(y_true, y_proba)
-        plt.figure(figsize=(7, 6))
-        label = f"ROC curve (AUC = {auc:.4f})" if auc is not None else "ROC curve"
-        plt.plot(fpr, tpr, label=label)
-        plt.plot([0, 1], [0, 1], "k--")
-        plt.xlabel("False Positive Rate")
-        plt.ylabel("True Positive Rate")
-        plt.title(f"Curva ROC (VALIDACIÓN) - {model_name}")
-        plt.legend()
-        plt.savefig(os.path.join(reports_dir, f"{model_name.lower()}_roc_curve_val.png"))
-        plt.close()
+            # ROC
+            fpr, tpr, _ = roc_curve(y_true, y_proba)
+            plt.figure(figsize=(7, 6))
+            plt.plot(fpr, tpr, label=f"ROC curve (AUC = {auc:.4f})")
+            plt.plot([0, 1], [0, 1], "k--")
+            plt.xlabel("False Positive Rate")
+            plt.ylabel("True Positive Rate")
+            plt.title(f"Curva ROC (VALIDACIÓN) - {model_name}")
+            plt.legend()
+            _save_fig(os.path.join(reports_dir,
+                                   f"{model_name.lower()}_roc_curve_val.svg"))
 
-        prec, rec, _ = precision_recall_curve(y_true, y_proba)
-        plt.figure(figsize=(7, 6))
-        plt.plot(rec, prec, label="Precision-Recall curve")
-        plt.xlabel("Recall")
-        plt.ylabel("Precision")
-        plt.title(f"Curva Precisión-Recall (VALIDACIÓN) - {model_name}")
-        plt.savefig(os.path.join(reports_dir, f"{model_name.lower()}_pr_curve_val.png"))
-        plt.close()
+            # PR
+            prec, rec, _ = precision_recall_curve(y_true, y_proba)
+            plt.figure(figsize=(7, 6))
+            plt.plot(rec, prec, label="Precision-Recall curve")
+            plt.xlabel("Recall")
+            plt.ylabel("Precision")
+            plt.title(f"Curva Precisión-Recall (VALIDACIÓN) - {model_name}")
+            plt.legend()
+            _save_fig(os.path.join(reports_dir,
+                                   f"{model_name.lower()}_pr_curve_val.svg"))
 
-    # === TEST ===
-    cm_test = metrics_test.get('cm')
-    if cm_test is not None:
-        plt.figure(figsize=(6, 5))
-        sns.heatmap(cm_test, annot=True, fmt="d", cmap="Greens",
-                    xticklabels=["No Fire", "Fire"], yticklabels=["No Fire", "Fire"])
-        plt.xlabel("Predicción")
-        plt.ylabel("Real")
-        plt.title(f"Matriz de confusión (TEST) - {model_name}")
-        plt.savefig(os.path.join(reports_dir, f"{model_name.lower()}_confusion_matrix_test.png"))
-        plt.close()
+    except Exception as e:
+        print(f"❌ Error en curvas VAL: {e}")
 
-    y_true_t = metrics_test.get('y_true')
-    y_proba_t = metrics_test.get('y_proba')
-    if y_true_t is not None and y_proba_t is not None:
-        y_true_t = np.array(y_true_t)
-        y_proba_t = np.array(y_proba_t)
-        try:
+    # ── TEST — Matriz de confusión ───────────────────────────────────────────
+    try:
+        cm_test = metrics_test.get('cm')
+        if cm_test is None:
+            print("⚠️  [TEST] cm es None — se omite matriz de confusión")
+        else:
+            cm_test = np.array(cm_test)
+            print(f"  DEBUG [TEST] cm shape: {cm_test.shape}, dtype: {cm_test.dtype}")
+            plt.figure(figsize=(6, 5))
+            sns.heatmap(cm_test, annot=True, fmt="d", cmap="Greens",
+                        xticklabels=["No Fire", "Fire"],
+                        yticklabels=["No Fire", "Fire"])
+            plt.xlabel("Predicción")
+            plt.ylabel("Real")
+            plt.title(f"Matriz de confusión (TEST) - {model_name}")
+            _save_fig(os.path.join(reports_dir,
+                                   f"{model_name.lower()}_confusion_matrix_test.svg"))
+    except Exception as e:
+        print(f"❌ Error en CM TEST: {e}")
+
+    # ── TEST — Curvas ROC y PR ───────────────────────────────────────────────
+    try:
+        y_true_t  = metrics_test.get('y_true')
+        y_proba_t = metrics_test.get('y_proba')
+
+        print(f"  DEBUG [TEST] y_true  type={type(y_true_t)},  "
+              f"value={None if y_true_t  is None else y_true_t[:5]}")
+        print(f"  DEBUG [TEST] y_proba type={type(y_proba_t)}, "
+              f"value={None if y_proba_t is None else y_proba_t[:5]}")
+
+        if y_true_t is None or y_proba_t is None:
+            print("⚠️  [TEST] y_true o y_proba es None — se omiten curvas ROC/PR")
+        else:
+            y_true_t  = np.array(y_true_t).ravel()
+            y_proba_t = np.array(y_proba_t).ravel()
+
             auc_t = float(metrics_test.get('auc', roc_auc_score(y_true_t, y_proba_t)))
-        except Exception:
-            auc_t = None
 
-        fpr_t, tpr_t, _ = roc_curve(y_true_t, y_proba_t)
-        plt.figure(figsize=(7, 6))
-        label = f"ROC curve (AUC = {auc_t:.4f})" if auc_t is not None else "ROC curve"
-        plt.plot(fpr_t, tpr_t, label=label, color="green")
-        plt.plot([0, 1], [0, 1], "k--")
-        plt.xlabel("False Positive Rate")
-        plt.ylabel("True Positive Rate")
-        plt.title(f"Curva ROC (TEST) - {model_name}")
-        plt.legend()
-        plt.savefig(os.path.join(reports_dir, f"{model_name.lower()}_roc_curve_test.png"))
-        plt.close()
+            # ROC
+            fpr_t, tpr_t, _ = roc_curve(y_true_t, y_proba_t)
+            plt.figure(figsize=(7, 6))
+            plt.plot(fpr_t, tpr_t,
+                     label=f"ROC curve (AUC = {auc_t:.4f})", color="green")
+            plt.plot([0, 1], [0, 1], "k--")
+            plt.xlabel("False Positive Rate")
+            plt.ylabel("True Positive Rate")
+            plt.title(f"Curva ROC (TEST) - {model_name}")
+            plt.legend()
+            _save_fig(os.path.join(reports_dir,
+                                   f"{model_name.lower()}_roc_curve_test.svg"))
 
-        prec_t, rec_t, _ = precision_recall_curve(y_true_t, y_proba_t)
-        plt.figure(figsize=(7, 6))
-        plt.plot(rec_t, prec_t, label="Precision-Recall curve", color="green")
-        plt.xlabel("Recall")
-        plt.ylabel("Precision")
-        plt.title(f"Curva Precisión-Recall (TEST) - {model_name}")
-        plt.savefig(os.path.join(reports_dir, f"{model_name.lower()}_pr_curve_test.png"))
-        plt.close()
+            # PR
+            prec_t, rec_t, _ = precision_recall_curve(y_true_t, y_proba_t)
+            plt.figure(figsize=(7, 6))
+            plt.plot(rec_t, prec_t,
+                     label="Precision-Recall curve", color="green")
+            plt.xlabel("Recall")
+            plt.ylabel("Precision")
+            plt.title(f"Curva Precisión-Recall (TEST) - {model_name}")
+            plt.legend()
+            _save_fig(os.path.join(reports_dir,
+                                   f"{model_name.lower()}_pr_curve_test.svg"))
+
+    except Exception as e:
+        print(f"❌ Error en curvas TEST: {e}")
 
     print(f"Reportes gráficos (VALIDACIÓN y TEST) guardados en: {reports_dir}")

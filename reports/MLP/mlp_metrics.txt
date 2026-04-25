@@ -1,26 +1,26 @@
 
-Resultados del modelo MLP (Clasificación Binaria)
+Resultados del modelo MLP — 5650 sintéticos (Clasificación Binaria)
 Base de datos utilizada: Argelia
 
 Hiperparámetros: {
-  "hdims": 46,
-  "lr": 0.00045739581080168955,
+  "hdims": 153,
+  "lr": 0.0019365489393988605,
   "batch_size": 32
 }
 
 --- VALIDACIÓN ---
 Accuracy: 0.9800
-F1: 0.9796
-Auc: 0.9920
-Precision: 1.0000
-Recall: 0.9600
-Specificity: 1.0000
+F1: 0.9804
+Auc: 0.9952
+Precision: 0.9615
+Recall: 1.0000
+Specificity: 0.9600
 
 Reporte de clasificación (VALIDACIÓN):
               precision    recall  f1-score   support
 
-         0.0       0.96      1.00      0.98        25
-         1.0       1.00      0.96      0.98        25
+         0.0       1.00      0.96      0.98        25
+         1.0       0.96      1.00      0.98        25
 
     accuracy                           0.98        50
    macro avg       0.98      0.98      0.98        50
@@ -28,28 +28,28 @@ weighted avg       0.98      0.98      0.98        50
 
 
 Matriz de confusión (VALIDACIÓN):
-[[25  0]
- [ 1 24]]
+[[24  1]
+ [ 0 25]]
 
 --- TEST ---
-Accuracy: 0.8869
-F1: 0.9390
-Auc: 0.9890
+Accuracy: 0.9682
+F1: 0.9836
+Auc: 0.9919
 Precision: 1.0000
-Recall: 0.8851
+Recall: 0.9677
 Specificity: 1.0000
 
 Reporte de clasificación (TEST):
               precision    recall  f1-score   support
 
-         0.0       0.12      1.00      0.22         9
-         1.0       1.00      0.89      0.94       557
+         0.0       0.33      1.00      0.50         9
+         1.0       1.00      0.97      0.98       557
 
-    accuracy                           0.89       566
-   macro avg       0.56      0.94      0.58       566
-weighted avg       0.99      0.89      0.93       566
+    accuracy                           0.97       566
+   macro avg       0.67      0.98      0.74       566
+weighted avg       0.99      0.97      0.98       566
 
 
 Matriz de confusión (TEST):
 [[  9   0]
- [ 64 493]]
+ [ 18 539]]

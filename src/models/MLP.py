@@ -1,3 +1,4 @@
+#MLP.py
 import torch
 from torch import nn, optim
 from torch.utils.data import DataLoader, TensorDataset
@@ -12,6 +13,7 @@ from src.utils.utils import init_Data
 import random
 import csv
 from pathlib import Path
+import joblib
 from sklearn.metrics import roc_auc_score
 
 
@@ -92,73 +94,167 @@ def sigmoid_output(model, loader, device):
     return np.array(y_true).ravel(), np.array(y_pred).ravel(), np.array(y_proba).ravel()
 
 
-def run_synthetic_analysis(x_train, y_train, x_val, y_val, x_test, y_test, best_params):
+def save_best_model_and_reports(
+        model,
+        metrics_val,
+        metrics_test,
+        y_val_true, y_val_proba,
+        y_test_true, y_test_proba,
+        best_params,
+        DataSet,
+        x_train,
+        train_losses,
+        model_filename='mlp_classifier_best.pth',
+        report_filename='mlp_metrics.txt',
+        report_title="\nResultados del modelo MLP (Clasificación Binaria)\n",
+        model_tag='MLP',
+
+):
+    import torch
+
+    # --- Guardar pesos del modelo ---
+    model_path = MODELS_DIR / model_filename
+    torch.save(model.state_dict(), model_path)
+    print(f"💾 Modelo guardado: {model_path}")
+
+    save_reports(
+        metrics_val,
+        metrics_test,
+        REPORTS_DIR,
+        best_params,
+        DataSet,
+        report_filename,
+        report_title,
+        model_tag
+    )
+
+    # --- Curva de pérdida del modelo base ---
+    plt.figure(figsize=(7, 5))
+    plt.plot(range(1, len(train_losses) + 1), train_losses, marker='o')
+    plt.xlabel("Época")
+    plt.ylabel("Pérdida (Loss)")
+    plt.title("Curva de descenso de la función de costo - MLP (solo reales)")
+    plt.savefig(REPORTS_DIR / "mlp_loss_curve_base.svg")
+    plt.close()
+
+    # --- Guardar índice de features ---
+    feature_names = get_feature_names(x_train)
+    save_feature_index_txt(feature_names, MODELS_DIR / 'mlp_features_index.txt')
+
+    print(f"📄 Reportes guardados en: {REPORTS_DIR}")
+
+
+# =============================================================================
+
+def run_synthetic_analysis(
+        x_real, y_real,
+        x_synth, y_synth,
+        x_val, y_val,
+        x_test, y_test,
+        best_params,
+        DataSet,
+        initial_val_f1=0.0  # F1 del modelo base de train_mlp para comparar
+):
     """
-    Entrena varios modelos aumentando gradualmente el número de datos sintéticos por clase.
-    Genera dos gráficas con las métricas de validación y test.
+    Entrena varios modelos aumentando gradualmente el número de datos sintéticos
+    por clase, manteniendo SIEMPRE los datos reales de entrenamiento.
+
+    Por cada experimento:
+      - Si supera el mejor F1 de validación visto hasta ahora (incluyendo
+        el modelo base de train_mlp) → guarda modelo, reportes e índice.
+      - Si no supera → solo acumula métricas y continúa.
+
+    Al finalizar genera gráficas SVG y CSVs con todos los resultados.
+
+    Args:
+        x_real / y_real    : datos reales de entrenamiento (siempre presentes).
+        x_synth / y_synth  : datos sintéticos (se agregan gradualmente por clase).
+        x_val / y_val      : validación (solo reales, escala de train).
+        x_test / y_test    : test (solo reales, escala de train).
+        best_params        : hiperparámetros óptimos de Optuna.
+        DataSet            : identificador del dataset (para reportes).
+        initial_val_f1     : F1 de validación del modelo base (train_mlp),
+                             usado como umbral inicial de comparación.
     """
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-    # Separar por clase
-    synth_class_0 = x_train[np.array(y_train) == 0]
-    synth_class_1 = x_train[np.array(y_train) == 1]
-    n_synth_per_class = min(len(synth_class_0), len(synth_class_1))
+    # --- Índices sintéticos por clase ---
+    idx_synth_0 = np.where(y_synth == 0)[0]
+    idx_synth_1 = np.where(y_synth == 1)[0]
+    n_synth_per_class = min(len(idx_synth_0), len(idx_synth_1))
 
     step = 25
     subset_sizes = list(range(0, n_synth_per_class + step, step))
     results_val, results_test = [], []
 
+    # Umbral inicial: F1 del modelo base de train_mlp
+    best_val_f1 = initial_val_f1
+    best_n_synth = -1  # -1 = el mejor fue el modelo base
+
     print(f"\n📈 Iniciando análisis progresivo con datos sintéticos...")
-    print(f"Rango de tamaños sintéticos por clase: {subset_sizes}")
+    print(f"   Datos reales de entrenamiento : {len(x_real)}")
+    print(f"   Sintéticos por clase          : 0 → {n_synth_per_class} (paso {step})")
+    print(f"   F1 inicial (modelo base)      : {best_val_f1:.4f}\n")
 
     for n in subset_sizes:
-        # Subconjuntos balanceados
-        sub_0 = synth_class_0[:n]
-        sub_1 = synth_class_1[:n]
 
-        if len(sub_0) == 0 and len(sub_1) == 0:
-            continue
+        # --- 1. Construir conjunto de entrenamiento para este experimento ---
+        sub_synth_0 = x_synth[idx_synth_0[:n]]
+        sub_synth_1 = x_synth[idx_synth_1[:n]]
+        y_sub_0 = np.zeros(len(sub_synth_0))
+        y_sub_1 = np.ones(len(sub_synth_1))
 
-        x_train_sub = np.vstack((sub_0, sub_1))
-        y_train_sub = np.array([0] * len(sub_0) + [1] * len(sub_1))
+        if n > 0:
+            x_train_iter = np.vstack([x_real, sub_synth_0, sub_synth_1])
+            y_train_iter = np.concatenate([y_real, y_sub_0, y_sub_1])
+        else:
+            x_train_iter = x_real.copy()
+            y_train_iter = y_real.copy()
 
-        # --- División 70/15/15 ---
-        idx = np.arange(len(x_train_sub))
-        np.random.shuffle(idx)
-        n_train = int(0.7 * len(idx))
-        x_tr = x_train_sub[idx[:n_train]]
-        y_tr = y_train_sub[idx[:n_train]]
+        # --- 2. Datasets y loaders ---
+        train_tensor = TensorDataset(
+            torch.tensor(x_train_iter, dtype=torch.float32),
+            torch.tensor(y_train_iter, dtype=torch.float32).unsqueeze(1)
+        )
+        val_tensor = TensorDataset(
+            torch.tensor(x_val, dtype=torch.float32),
+            torch.tensor(y_val, dtype=torch.float32).unsqueeze(1)
+        )
+        test_tensor = TensorDataset(
+            torch.tensor(x_test, dtype=torch.float32),
+            torch.tensor(y_test, dtype=torch.float32).unsqueeze(1)
+        )
 
-        # Crear datasets y loaders
-        train_tensor = TensorDataset(torch.tensor(x_tr, dtype=torch.float32),
-                                     torch.tensor(y_tr, dtype=torch.float32).unsqueeze(1))
-        val_tensor = TensorDataset(torch.tensor(x_val, dtype=torch.float32),
-                                   torch.tensor(y_val, dtype=torch.float32).unsqueeze(1))
-        test_tensor = TensorDataset(torch.tensor(x_test, dtype=torch.float32),
-                                    torch.tensor(y_test, dtype=torch.float32).unsqueeze(1))
+        train_loader = DataLoader(train_tensor,
+                                  batch_size=best_params['batch_size'],
+                                  shuffle=True, drop_last=True)
+        val_loader = DataLoader(val_tensor,
+                                batch_size=best_params['batch_size'],
+                                drop_last=False)
+        test_loader = DataLoader(test_tensor,
+                                 batch_size=best_params['batch_size'])
 
-        train_loader = DataLoader(train_tensor, batch_size=best_params['batch_size'], shuffle=True, drop_last=True)
-        val_loader = DataLoader(val_tensor, batch_size=best_params['batch_size'], drop_last=True)
-        test_loader = DataLoader(test_tensor, batch_size=best_params['batch_size'])
-
-        # Modelo
-        model = MLP(input_dim=x_train.shape[1],
+        # --- 3. Modelo ---
+        model = MLP(input_dim=x_real.shape[1],
                     hidden_dim=best_params['hdims'],
                     num_classes=1).to(device)
         criterion = nn.BCEWithLogitsLoss()
         optimizer = optim.Adam(model.parameters(), lr=best_params['lr'])
 
-        n_epochs = 100
-        for epoch in range(n_epochs):
+        train_losses = []
+        for epoch in range(100):
             model.train()
+            running_loss = 0.0
             for data, labels in train_loader:
                 data, labels = data.to(device), labels.to(device)
                 optimizer.zero_grad()
                 loss = criterion(model(data), labels)
                 loss.backward()
                 optimizer.step()
+                running_loss += loss.item()
+            train_losses.append(running_loss / len(train_loader))
 
-        # Evaluación
+        # --- 4. Evaluación ---
         yv_true, yv_pred, yv_proba = sigmoid_output(model, val_loader, device)
         yt_true, yt_pred, yt_proba = sigmoid_output(model, test_loader, device)
 
@@ -168,70 +264,123 @@ def run_synthetic_analysis(x_train, y_train, x_val, y_val, x_test, y_test, best_
         results_val.append({**mv, "n_synth": n * 2})
         results_test.append({**mt, "n_synth": n * 2})
 
-        print(f"✔ {n*2} sintéticos → Val F1: {mv['f1']:.3f}, Test F1: {mt['f1']:.3f}")
+        current_f1 = mv['f1']
+        mejoro = current_f1 > best_val_f1
 
-    # --- Graficar resultados ---
-    metrics = ["accuracy", "f1", "auc", "precision", "recall", "specificity"]
+        print(f"{'✅' if mejoro else '➖'} "
+              f"Reales: {len(x_real)} + {n * 2:5d} sintéticos  "
+              f"→  Val F1: {current_f1:.4f}  "
+              f"{'← NUEVO MEJOR' if mejoro else f'(mejor: {best_val_f1:.4f})'}")
+
+        # --- 5. Si mejora → guardar modelo, reportes e índice ---
+        if mejoro:
+            best_val_f1 = current_f1
+            best_n_synth = n * 2
+
+            save_best_model_and_reports(
+                model=model,
+                metrics_val=mv,
+                metrics_test=mt,
+                y_val_true=yv_true,
+                y_val_proba=yv_proba,
+                y_test_true=yt_true,
+                y_test_proba=yt_proba,
+                best_params=best_params,
+                DataSet=DataSet,
+                x_train=x_real,
+                train_losses= train_losses,
+                model_filename='mlp_classifier_best.pth',
+                report_filename='mlp_metrics.txt',
+                report_title=(
+                    f"\nResultados del modelo MLP — {n * 2} sintéticos "
+                    f"(Clasificación Binaria)\n"
+                ),
+                model_tag='MLP'
+            )
+
+    # --- 6. Resumen final ---
+    if best_n_synth == -1:
+        print(f"\n🏆 El modelo base (sin sintéticos adicionales) "
+              f"fue el mejor con Val F1: {best_val_f1:.4f}")
+    else:
+        print(f"\n🏆 Mejor modelo encontrado con {best_n_synth} sintéticos "
+              f"→ Val F1: {best_val_f1:.4f}")
+
+    # --- 7. Gráficas SVG ---
+    metrics_keys = ["accuracy", "f1", "auc", "precision", "recall", "specificity"]
+
     for results, tag in [(results_val, "val"), (results_test, "test")]:
-        # Ajustar tamaño de figura dinámicamente según la cantidad de puntos en X
         x_values = [r["n_synth"] for r in results]
-        n_ticks = max(1, len(x_values))
-        # Anchura por tick (en pulgadas). Ajustable; límite mínimo y máximo.
-        width_per_tick = 0.6
-        min_width = 8
-        max_width = 24
-        fig_width = min(max_width, max(min_width, n_ticks * width_per_tick))
-        fig_height = 6
+        fig_width = min(24, max(8, len(x_values) * 0.6))
 
-        plt.figure(figsize=(fig_width, fig_height))
-        for m in metrics:
+        plt.figure(figsize=(fig_width, 6))
+        for m in metrics_keys:
             plt.plot(x_values, [r[m] for r in results], marker='o', label=m.capitalize())
-        plt.xlabel("Número total de datos sintéticos (por clase * 2)")
+
+        # Marcar el mejor punto en la gráfica de validación
+        if tag == "val" and best_n_synth >= 0:
+            best_idx = next(
+                (i for i, r in enumerate(results) if r["n_synth"] == best_n_synth), None
+            )
+            if best_idx is not None:
+                plt.axvline(x=best_n_synth, color='red',
+                            linestyle='--', alpha=0.6,
+                            label=f'Mejor ({best_n_synth} sint.)')
+
+        plt.xlabel("Número total de datos sintéticos agregados (por clase × 2)")
         plt.ylabel("Valor de la métrica")
-        plt.title(f"Rendimiento del MLP vs número de datos sintéticos ({tag.upper()})")
+        plt.title(
+            f"MLP: rendimiento vs datos sintéticos ({tag.upper()})\n"
+            f"Datos reales siempre presentes: {len(x_real)}"
+        )
         plt.legend()
         plt.grid(True, linestyle="--", alpha=0.5)
-        # Rotar etiquetas del eje X 90 grados
-        plt.xticks(x_values,rotation=90)
+        plt.xticks(x_values, rotation=90)
         plt.tight_layout()
-        # Guardar en SVG
         plt.savefig(REPORTS_DIR / f"mlp_synthetic_vs_metrics_{tag}.svg")
         plt.close()
 
-        # --- Guardar resultados en CSV ---
-        if len(results) > 0:
-            csv_file = REPORTS_DIR / f"mlp_synthetic_results_{tag}.csv"
-            # Determinar encabezados (métricas + n_synth + confusion_matrix)
-            fieldnames = ["n_synth"] + metrics + ["confusion_matrix"]
-            with open(csv_file, 'w', newline='', encoding='utf-8') as cf:
-                writer = csv.DictWriter(cf, fieldnames=fieldnames)
-                writer.writeheader()
-                for r in results:
-                    # Serializar matriz de confusión si existe
-                    cm = r.get('cm')
-                    cm_str = ''
-                    try:
-                        if cm is not None:
-                            cm_arr = np.array(cm)
-                            cm_str = np.array2string(cm_arr, separator=',')
-                    except Exception:
-                        cm_str = str(cm)
+    # --- 8. CSVs ---
+    for results, tag in [(results_val, "val"), (results_test, "test")]:
+        if not results:
+            continue
+        csv_file = REPORTS_DIR / f"mlp_synthetic_results_{tag}.csv"
+        fieldnames = ["n_synth"] + metrics_keys + ["confusion_matrix", "is_best"]
 
-                    row = {k: (r.get(k) if k in r else '') for k in fieldnames}
-                    # Asegurar n_synth presente
-                    row['n_synth'] = r.get('n_synth', '')
-                    row['confusion_matrix'] = cm_str
-                    writer.writerow(row)
+        with open(csv_file, 'w', newline='', encoding='utf-8') as cf:
+            writer = csv.DictWriter(cf, fieldnames=fieldnames)
+            writer.writeheader()
+            for r in results:
+                cm = r.get('cm')
+                cm_str = ''
+                try:
+                    if cm is not None:
+                        cm_str = np.array2string(np.array(cm), separator=',')
+                except Exception:
+                    cm_str = str(cm)
 
-            print(f"CSV guardado: {csv_file}")
+                row = {k: r.get(k, '') for k in fieldnames}
+                row['confusion_matrix'] = cm_str
+                row['is_best'] = (r['n_synth'] == best_n_synth
+                                  and tag == 'val')
+                writer.writerow(row)
+
+        print(f"CSV guardado: {csv_file}")
 
     print(f"\n📊 Gráficas guardadas en: {REPORTS_DIR}")
 
+
 def objective(trial, x_train, y_train):
-    """Función objetivo para Optuna: busca maximizar F1 en validación."""
+    """
+    Función objetivo para Optuna con pruning (MedianPruner).
+    Busca maximizar F1 en validación cruzada estratificada (3 folds).
+
+    El pruning cancela un trial si su F1 intermedio está por debajo
+    de la mediana de los trials anteriores en ese mismo paso,
+    ahorrando tiempo de GPU.
+    """
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    
-    # Mostrar dispositivo solo en el primer trial
+
     if trial.number == 0:
         print(f"🔧 Optuna usando dispositivo: {device}")
         if device.type == 'cuda':
@@ -244,26 +393,39 @@ def objective(trial, x_train, y_train):
 
     # --- Validación cruzada ---
     skf = StratifiedKFold(n_splits=3, shuffle=True, random_state=42)
-    f1_scores = []
+    n_epochs = 50
+    step = 5  # cada cuántas épocas se reporta para pruning
 
-    for train_idx, val_idx in skf.split(x_train, y_train):
+    # ✅ Acumula el F1 de la última época de cada fold aquí mismo,
+    #    sin necesidad de un segundo loop de entrenamiento.
+    final_f1_scores = []
+
+    for fold, (train_idx, val_idx) in enumerate(skf.split(x_train, y_train)):
         x_tr, x_val = x_train[train_idx], x_train[val_idx]
         y_tr, y_val = y_train[train_idx], y_train[val_idx]
 
-        train_tensor = TensorDataset(torch.tensor(x_tr, dtype=torch.float32),
-                                     torch.tensor(y_tr, dtype=torch.float32).unsqueeze(1))
-        val_tensor = TensorDataset(torch.tensor(x_val, dtype=torch.float32),
-                                   torch.tensor(y_val, dtype=torch.float32).unsqueeze(1))
+        train_tensor = TensorDataset(
+            torch.tensor(x_tr, dtype=torch.float32),
+            torch.tensor(y_tr, dtype=torch.float32).unsqueeze(1)
+        )
+        val_tensor = TensorDataset(
+            torch.tensor(x_val, dtype=torch.float32),
+            torch.tensor(y_val, dtype=torch.float32).unsqueeze(1)
+        )
 
         train_loader = DataLoader(train_tensor, batch_size=batch_size, shuffle=True)
         val_loader = DataLoader(val_tensor, batch_size=batch_size)
 
-        model = MLP(input_dim=x_train.shape[1], hidden_dim=hidden_dim, num_classes=1).to(device)
+        model = MLP(input_dim=x_train.shape[1],
+                    hidden_dim=hidden_dim,
+                    num_classes=1).to(device)
         criterion = nn.BCEWithLogitsLoss()
         optimizer = optim.Adam(model.parameters(), lr=lr)
 
-        # --- Entrenamiento corto ---
-        for epoch in range(50):
+        last_f1 = 0.0  # ✅ Guarda el último F1 calculado en este fold
+
+        for epoch in range(n_epochs):
+            # --- Entrenamiento ---
             model.train()
             for data, labels in train_loader:
                 data, labels = data.to(device), labels.to(device)
@@ -272,174 +434,264 @@ def objective(trial, x_train, y_train):
                 loss.backward()
                 optimizer.step()
 
-        # --- Evaluación ---
-        y_val_true, y_val_pred, y_val_proba = sigmoid_output(model, val_loader, device)
-        f1 = f1_score(y_val_true, y_val_pred, zero_division=0)
-        f1_scores.append(f1)
+            # --- Reporte intermedio para pruning cada `step` épocas ---
+            if (epoch + 1) % step == 0:
+                model.eval()
+                y_val_true, y_val_pred, _ = sigmoid_output(model, val_loader, device)
+                f1_intermedio = f1_score(y_val_true, y_val_pred, zero_division=0)
 
-    return np.mean(f1_scores)
+                # ✅ Actualizar last_f1 en cada reporte — al terminar el
+                #    loop tendrá el F1 de la última evaluación del fold.
+                last_f1 = f1_intermedio
+
+                # Paso global único por trial para que Optuna no mezcle folds
+                paso = fold * n_epochs + (epoch + 1)
+                trial.report(f1_intermedio, paso)
+
+                # Si el pruner decide cancelar este trial → lanzar excepción
+                if trial.should_prune():
+                    print(f"   ✂️  Trial {trial.number} podado "
+                          f"en fold {fold + 1}, época {epoch + 1} "
+                          f"(F1: {f1_intermedio:.4f})")
+                    raise optuna.exceptions.TrialPruned()
+
+        # ✅ Al terminar las épocas del fold, guardamos su F1 final.
+        #    Si n_epochs no es múltiplo de step, hacemos una evaluación
+        #    final explícita para no perder el resultado de las últimas épocas.
+        if n_epochs % step != 0:
+            model.eval()
+            y_val_true, y_val_pred, _ = sigmoid_output(model, val_loader, device)
+            last_f1 = f1_score(y_val_true, y_val_pred, zero_division=0)
+
+        final_f1_scores.append(last_f1)
+
+    # ✅ F1 final: promedio de los 3 folds — calculado en el mismo loop,
+    #    sin repetir ningún entrenamiento.
+    return float(np.mean(final_f1_scores))
+
+
+def crear_study_con_pruning():
+    """
+    Crea el study de Optuna con MedianPruner.
+
+    Parámetros del pruner:
+      n_startup_trials : primeros N trials corren completos sin podar,
+                         para establecer una línea base de comparación.
+      n_warmup_steps   : dentro de cada trial, espera estos pasos antes
+                         de empezar a evaluar si podar.
+                         (paso = fold * n_epochs + epoch, en pasos de 5)
+                         Con 3 folds y step=5: paso 15 ≈ época 15 del fold 0.
+      interval_steps   : cada cuántos pasos se re-evalúa si podar.
+    """
+    from optuna.pruners import MedianPruner
+    pruner = MedianPruner(
+        n_startup_trials=5,
+        n_warmup_steps=15,
+        interval_steps=5
+    )
+    study = optuna.create_study(
+        direction='maximize',
+        pruner=pruner
+    )
+    return study
 
 
 def train_mlp():
-    DataSet, x_train, y_train, x_val, y_val, x_test, y_test = init_Data()
 
-    # Pregunta de análisis sintético
+    # --- Cargar datos ---
+    (DataSet,
+     x_train, y_train,
+     x_val, y_val,
+     x_test, y_test,
+     x_synth, y_synth,
+     scaler_robust, scaler_minmax) = init_Data()
+
+    # --- Exportar scalers ---
+    joblib.dump(scaler_robust, MODELS_DIR / 'scaler_robust.pkl')
+    joblib.dump(scaler_minmax, MODELS_DIR / 'scaler_minmax.pkl')
+    print(f"✅ Scalers exportados en: {MODELS_DIR}")
+
+    # --- Pregunta análisis sintético ---
     gen_synth_plot = input(
-        "\n¿Deseas generar las gráficas de rendimiento según el número de datos sintéticos? (s/n): ").strip().lower()
-    if gen_synth_plot == "s":
-        print("🔁 Se generarán los experimentos incrementales con datos sintéticos tras la optimización...")
+        "\n¿Deseas generar las gráficas de rendimiento según el número "
+        "de datos sintéticos? (s/n): "
+    ).strip().lower()
 
+    if gen_synth_plot == "s" and x_synth is None:
+        print("⚠️  No hay datos sintéticos (entrenaste con N). "
+              "La gráfica no se generará.")
+        gen_synth_plot = "n"
+    elif gen_synth_plot == "s":
+        print("🔁 Se generarán los experimentos incrementales "
+              "tras el entrenamiento base (solo reales)...")
+
+    # --- Optuna: optimizar SIEMPRE sobre solo reales ---
+    # Así los hiperparámetros son válidos tanto para el modelo base
+    # como para el análisis progresivo, que también arranca con reales.
     print("🔎 Optimizando hiperparámetros con Optuna (MLP)...")
-    study = optuna.create_study(direction='maximize')
-    study.optimize(lambda trial: objective(trial, x_train, y_train), n_trials=20)
+    study = crear_study_con_pruning()
+    study.optimize(
+        lambda trial: objective(trial, x_train, y_train),
+        n_trials=20,
+        show_progress_bar=True
+    )
     best_params = study.best_params
-    print(f"Mejores hiperparámetros encontrados: {best_params}")
+    print(f"Mejores hiperparámetros: {best_params}")
 
-    # Tensores
-    x_train_tensor = torch.tensor(x_train, dtype=torch.float32)
-    y_train_tensor = torch.tensor(y_train, dtype=torch.float32).unsqueeze(1)
-    x_val_tensor = torch.tensor(x_val, dtype=torch.float32)
-    y_val_tensor = torch.tensor(y_val, dtype=torch.float32).unsqueeze(1)
-    x_test_tensor = torch.tensor(x_test, dtype=torch.float32)
-    y_test_tensor = torch.tensor(y_test, dtype=torch.float32).unsqueeze(1)
-
-    train_dataset = TensorDataset(x_train_tensor, y_train_tensor)
-    val_dataset = TensorDataset(x_val_tensor, y_val_tensor)
-    test_dataset = TensorDataset(x_test_tensor, y_test_tensor)
-
-    # Configurar num_workers para GPU
-    num_workers = 4 if torch.cuda.is_available() else 0
-    
-    train_loader = DataLoader(train_dataset, batch_size=best_params['batch_size'], 
-                             shuffle=True, num_workers=num_workers, pin_memory=torch.cuda.is_available())
-    val_loader = DataLoader(val_dataset, batch_size=best_params['batch_size'],
-                           num_workers=num_workers, pin_memory=torch.cuda.is_available())
-    test_loader = DataLoader(test_dataset, batch_size=best_params['batch_size'],
-                            num_workers=num_workers, pin_memory=torch.cuda.is_available())
-
+    # --- Dispositivo ---
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"🧠 Usando dispositivo: {device}")
-    
-    # Verificar que realmente estemos usando GPU
     if device.type == 'cuda':
         print(f"✅ GPU activa: {torch.cuda.get_device_name(0)}")
-        torch.cuda.empty_cache()  # Limpiar cache de GPU
+        torch.cuda.empty_cache()
     else:
-        print("⚠️ Usando CPU - GPU no disponible")
+        print("⚠️  Usando CPU — GPU no disponible")
+
+    num_workers = 4 if torch.cuda.is_available() else 0
+    pin = torch.cuda.is_available()
+
+    def make_loader(x, y, shuffle=False, drop_last=False):
+        ds = TensorDataset(
+            torch.tensor(x, dtype=torch.float32),
+            torch.tensor(y, dtype=torch.float32).unsqueeze(1)
+        )
+        return DataLoader(ds,
+                          batch_size=best_params['batch_size'],
+                          shuffle=shuffle,
+                          drop_last=drop_last,
+                          num_workers=num_workers,
+                          pin_memory=pin)
 
     INPUT_DIM = x_train.shape[1]
     HIDDEN_DIM = best_params['hdims']
-    NUM_CLASSES = 1
 
-    model = MLP(input_dim=INPUT_DIM, hidden_dim=HIDDEN_DIM, num_classes=NUM_CLASSES).to(device)
+    val_loader = make_loader(x_val, y_val)
+    test_loader = make_loader(x_test, y_test)
+
+    # =========================================================
+    # ENTRENAMIENTO BASE — solo con los 144 reales
+    # Objetivo: obtener el umbral de F1 justo para comparar
+    # contra los experimentos con datos sintéticos.
+    # =========================================================
+    print("\n🧠 Entrenamiento BASE (solo datos reales)...")
+    train_loader_real = make_loader(x_train, y_train,
+                                    shuffle=True, drop_last=True)
+
+    model_base = MLP(input_dim=INPUT_DIM, hidden_dim=HIDDEN_DIM,
+                     num_classes=1).to(device)
     criterion = nn.BCEWithLogitsLoss()
-    optimizer = optim.Adam(model.parameters(), lr=best_params['lr'])
+    optimizer = optim.Adam(model_base.parameters(), lr=best_params['lr'])
+
     n_epochs = 300
     patience = 30
-
     train_losses = []
-    best_val_f1 = 0.0
-    best_model_path = MODELS_DIR / 'mlp_classifier_best.pth'
+    best_val_f1_real = 0.0
     epochs_no_improve = 0
-
-    print("🧠 Iniciando entrenamiento del MLP...")
+    best_model_path = MODELS_DIR / 'mlp_classifier_best.pth'
 
     for epoch in range(n_epochs):
-        model.train()
+        model_base.train()
         running_loss = 0.0
 
-        for data, labels in train_loader:
+        for data, labels in train_loader_real:
             data, labels = data.to(device), labels.to(device)
             optimizer.zero_grad()
-            outputs = model(data)
-            loss = criterion(outputs, labels)
+            loss = criterion(model_base(data), labels)
             loss.backward()
             optimizer.step()
             running_loss += loss.item()
 
-        epoch_loss = running_loss / len(train_loader)
+        epoch_loss = running_loss / len(train_loader_real)
         train_losses.append(epoch_loss)
 
-        y_val_true, y_val_pred, y_val_proba = sigmoid_output(model, val_loader, device)
+        y_val_true, y_val_pred, _ = sigmoid_output(model_base, val_loader, device)
         val_f1 = f1_score(y_val_true, y_val_pred, zero_division=0)
 
         if (epoch + 1) % 20 == 0:
-            print(f"Época [{epoch + 1}/{n_epochs}], Loss: {epoch_loss:.4f}, Val F1: {val_f1:.4f}")
+            print(f"Época [{epoch + 1}/{n_epochs}]  "
+                  f"Loss: {epoch_loss:.4f}  Val F1: {val_f1:.4f}")
 
-        if val_f1 > best_val_f1:
-            best_val_f1 = val_f1
-            torch.save(model.state_dict(), best_model_path)
+        if val_f1 > best_val_f1_real:
+            best_val_f1_real = val_f1
+            torch.save(model_base.state_dict(), best_model_path)
             epochs_no_improve = 0
         else:
             epochs_no_improve += 1
 
         if epochs_no_improve >= patience:
-            print(f"\n🛑 Early stopping en la época {epoch + 1}. No hubo mejora en las últimas {patience} épocas.")
+            print(f"\n🛑 Early stopping en época {epoch + 1}.")
             break
 
-    print("\n✅ Entrenamiento finalizado.")
-    print(f"Mejor F1 en validación: {best_val_f1:.4f}")
+    print(f"\n✅ Entrenamiento base (reales) finalizado. "
+          f"Mejor Val F1: {best_val_f1_real:.4f}  ← umbral para análisis sintético")
 
-    best_model = MLP(input_dim=INPUT_DIM, hidden_dim=HIDDEN_DIM, num_classes=NUM_CLASSES).to(device)
-    best_model.load_state_dict(torch.load(best_model_path, map_location=device))
-    print(f"Mejor modelo cargado desde: {best_model_path}")
+    # --- Cargar mejor modelo base ---
+    best_model = MLP(input_dim=INPUT_DIM, hidden_dim=HIDDEN_DIM,
+                     num_classes=1).to(device)
+    best_model.load_state_dict(
+        torch.load(best_model_path, map_location=device, weights_only=True)
+    )
 
-    # --- Evaluación coherente con BCEWithLogitsLoss ---
+    # --- Evaluación modelo base ---
     y_val_true, y_val_pred, y_val_proba = sigmoid_output(best_model, val_loader, device)
-    metrics_val = calculate_metrics(y_val_true, y_val_pred, y_val_proba)
-
-    print("\n📊 Resultados en VALIDACIÓN:")
-    for k, v in metrics_val.items():
-        if k not in ['cm', 'report']:
-            print(f"  {k.capitalize()}: {v:.4f}")
-    print("Matriz de confusión (VALIDACIÓN):\n", metrics_val['cm'])
-
     y_test_true, y_test_pred, y_test_proba = sigmoid_output(best_model, test_loader, device)
+
+    metrics_val = calculate_metrics(y_val_true, y_val_pred, y_val_proba)
     metrics_test = calculate_metrics(y_test_true, y_test_pred, y_test_proba)
 
-    print("\n📊 Resultados en TEST:")
+    SKIP_KEYS = {'cm', 'report', 'y_proba','y_true'}
+
+    print("\n📊 Resultados en VALIDACIÓN (modelo base — solo reales):")
+    for k, v in metrics_val.items():
+        if k not in SKIP_KEYS:
+            print(f"  {k.capitalize()}: {v:.4f}")
+    print("Matriz de confusión (VAL):\n", metrics_val['cm'])
+
+    print("\n📊 Resultados en TEST (modelo base — solo reales):")
     for k, v in metrics_test.items():
-        if k not in ['cm', 'report']:
+        if k not in SKIP_KEYS:
             print(f"  {k.capitalize()}: {v:.4f}")
     print("Matriz de confusión (TEST):\n", metrics_test['cm'])
 
-    # --- Gráfico de pérdida ---
-    plt.figure(figsize=(7, 5))
-    plt.plot(range(1, len(train_losses) + 1), train_losses, marker='o')
-    plt.xlabel("Época")
-    plt.ylabel("Pérdida (Loss)")
-    plt.title("Curva de descenso de la función de costo - MLP")
-    # Guardar curva de pérdida en SVG
-    plt.savefig(REPORTS_DIR / "mlp_loss_curve.svg")
-    plt.close()
 
-    # --- Guardado de reportes ---
-    metrics_val_save = metrics_val.copy()
-    metrics_val_save["y_true"] = y_val_true
-    metrics_val_save["y_proba"] = y_val_proba
-    metrics_test_save = metrics_test.copy()
-    metrics_test_save["y_true"] = y_test_true
-    metrics_test_save["y_proba"] = y_test_proba
-
-    save_reports(
-        metrics_val_save,
-        metrics_test_save,
-        REPORTS_DIR,
-        best_params,
-        DataSet,
-        'mlp_metrics.txt',
-        "\nResultados del modelo MLP (Clasificación Binaria)\n",
-        'MLP'
+    # --- Guardar modelo base, reportes e índice ---
+    save_best_model_and_reports(
+        model=best_model,
+        metrics_val=metrics_val,
+        metrics_test=metrics_test,
+        y_val_true=y_val_true,
+        y_val_proba=y_val_proba,
+        y_test_true=y_test_true,
+        y_test_proba=y_test_proba,
+        best_params=best_params,
+        DataSet=DataSet,
+        x_train=x_train,
+        train_losses= train_losses,
+        model_filename='mlp_classifier_best.pth',
+        report_filename='mlp_metrics.txt',
+        report_title="\nResultados del modelo MLP — Base (solo reales)\n",
+        model_tag='MLP'
     )
 
-    # Guardar índice de features
-    feature_names = get_feature_names(x_train)
-    save_feature_index_txt(feature_names, MODELS_DIR / 'mlp_features_index.txt')
-
-    # --- Análisis sintético (si aplica) ---
+    # =========================================================
+    # ANÁLISIS PROGRESIVO — parte del F1 del modelo solo reales
+    # como umbral. La pregunta ahora es:
+    # "¿Cuántos sintéticos necesito para superar el modelo base?"
+    # =========================================================
     if gen_synth_plot == "s":
-        run_synthetic_analysis(x_train, y_train, x_val, y_val, x_test, y_test, best_params)
-
+        run_synthetic_analysis(
+            x_real=x_train,
+            y_real=y_train,
+            x_synth=x_synth,
+            y_synth=y_synth,
+            x_val=x_val,
+            y_val=y_val,
+            x_test=x_test,
+            y_test=y_test,
+            best_params=best_params,
+            DataSet=DataSet,
+            initial_val_f1=best_val_f1_real  # ← umbral justo: F1 con solo reales
+        )
 
 if __name__ == "__main__":
     train_mlp()

@@ -453,14 +453,13 @@ Pipeline completo: desde df -> modelo -> sintéticos
 """
 
 def Data_Augmentation(data='1', feature_cols=None):
-
+    from sklearn.preprocessing import MinMaxScaler, RobustScaler
     if feature_cols is None:
         feature_cols = ['temperature',
                         'rh', 'ws',
                         'rain', 'FFMC',
                         'DMC', 'DC',
-                        'ISI', 'BUI',
-                        'FWI']
+                        'ISI']
     import src.utils.utils as utils
     #------------Import df or x,y----------
     if data == '1': #consta de 195 datos utilizables
@@ -532,27 +531,33 @@ def Data_Augmentation(data='1', feature_cols=None):
     print("Val clases (solo reales):\n", df_val_final['Classes'].value_counts())
     print("Test clases (solo reales):\n", df_test_final['Classes'].value_counts())
 
-    # 8) Preparar X,y para el entrenamiento del modelo final
-    x_train_final = df_train_final[feature_cols].values
-    y_train_final = df_train_final[class_col].values
+    # --- 8) Extraer arrays ---
+    x_train_real = df_train_real[feature_cols].values  # ← solo 144 reales
+    y_train_real = df_train_real[class_col].values
+
     x_val_final = df_val_final[feature_cols].values
     y_val_final = df_val_final[class_col].values
     x_test_final = df_test_final[feature_cols].values
     y_test_final = df_test_final[class_col].values
 
+    x_synth_raw = df_synth_post[feature_cols].values  # ← 8000 sintéticos
+    y_synth = df_synth_post[class_col].values
 
-    method= "robustscaler"
-    x_train_final = utils.standardize(x=x_train_final, method=method)
-    x_val_final = utils.standardize(x=x_val_final, method=method)
-    x_test_final = utils.standardize(x=x_test_final, method=method)
+    # --- 9) Escalado: fit SOLO en los 144 reales ---
+    scaler_robust = RobustScaler()
+    x_train_real_scaled = scaler_robust.fit_transform(x_train_real)  # fit con 144
+    x_val_final = scaler_robust.transform(x_val_final)
+    x_test_final = scaler_robust.transform(x_test_final)
+    x_synth_scaled = scaler_robust.transform(x_synth_raw)
 
-    method= "minmaxscaler"
-    x_train_final = utils.standardize(x=x_train_final, method=method)
-    x_val_final = utils.standardize(x=x_val_final, method=method)
-    x_test_final = utils.standardize(x=x_test_final, method=method)
+    scaler_minmax = MinMaxScaler()
+    x_train_real_scaled = scaler_minmax.fit_transform(x_train_real_scaled)  # fit con 144
+    x_val_final = scaler_minmax.transform(x_val_final)
+    x_test_final = scaler_minmax.transform(x_test_final)
+    x_synth_scaled = scaler_minmax.transform(x_synth_scaled)
 
 
-    # 8) Generar reporte PDF y CSV de los datos sinteticos
+    # 9) Generar reporte PDF y CSV de los datos sinteticos
     """
     
     from datetime import datetime
@@ -594,7 +599,11 @@ def Data_Augmentation(data='1', feature_cols=None):
     print(f"📂 Carpeta de salida: {os.path.normpath(output_root)}")
     
     """
-    return x_train_final, y_train_final, x_val_final, y_val_final, x_test_final, y_test_final
+    return (x_train_real_scaled, y_train_real,  # ← 144 reales escalados
+            x_val_final, y_val_final,
+            x_test_final, y_test_final,
+            x_synth_scaled, y_synth,  # ← 8000 sintéticos escalados
+            scaler_robust, scaler_minmax)
 
 
 if __name__ == "__main__":
