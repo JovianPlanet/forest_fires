@@ -1,0 +1,4 @@
+# Dependencias adicionales del protocolo de revisión (torch, pandas, numpy, scikit-learn,
+# xgboost, scipy, matplotlib y ucimlrepo ya están en requirements.txt del proyecto).
+ctgan>=0.10
+scipy>=1.11
