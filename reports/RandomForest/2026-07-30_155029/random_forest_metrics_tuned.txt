@@ -1,0 +1,58 @@
+
+Resultados del modelo Random Forest (Clasificación Binaria)
+Base de datos utilizada: Argelia
+
+Hiperparámetros: {
+  "n_estimators": 138,
+  "max_depth": 11,
+  "min_samples_split": 9,
+  "min_samples_leaf": 7,
+  "max_features": "log2",
+  "max_samples": 0.8269201505222478
+}
+
+--- VALIDACIÓN ---
+Accuracy: 1.0000
+F1: 1.0000
+Auc: 1.0000
+Precision: 1.0000
+Recall: 1.0000
+Specificity: 1.0000
+
+Reporte de clasificación (VALIDACIÓN):
+              precision    recall  f1-score   support
+
+           0       1.00      1.00      1.00        21
+           1       1.00      1.00      1.00        28
+
+    accuracy                           1.00        49
+   macro avg       1.00      1.00      1.00        49
+weighted avg       1.00      1.00      1.00        49
+
+
+Matriz de confusión (VALIDACIÓN):
+[[21  0]
+ [ 0 28]]
+
+--- TEST ---
+Accuracy: 0.9896
+F1: 0.9937
+Auc: 0.9977
+Precision: 1.0000
+Recall: 0.9875
+Specificity: 1.0000
+
+Reporte de clasificación (TEST):
+              precision    recall  f1-score   support
+
+           0       0.94      1.00      0.97        16
+           1       1.00      0.99      0.99        80
+
+    accuracy                           0.99        96
+   macro avg       0.97      0.99      0.98        96
+weighted avg       0.99      0.99      0.99        96
+
+
+Matriz de confusión (TEST):
+[[16  0]
+ [ 1 79]]

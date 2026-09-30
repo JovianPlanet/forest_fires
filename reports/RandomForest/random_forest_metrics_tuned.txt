@@ -3,55 +3,56 @@ Resultados del modelo Random Forest (Clasificación Binaria)
 Base de datos utilizada: Argelia
 
 Hiperparámetros: {
-  "n_estimators": 188,
-  "max_depth": 28,
-  "min_samples_split": 3,
-  "min_samples_leaf": 4,
-  "max_features": "sqrt"
+  "n_estimators": 157,
+  "max_depth": 6,
+  "min_samples_split": 6,
+  "min_samples_leaf": 7,
+  "max_features": "log2",
+  "max_samples": 0.8027397083948382
 }
 
 --- VALIDACIÓN ---
-Accuracy: 0.9600
-F1: 0.9615
-Auc: 0.9968
-Precision: 0.9259
+Accuracy: 1.0000
+F1: 1.0000
+Auc: 1.0000
+Precision: 1.0000
 Recall: 1.0000
-Specificity: 0.9200
+Specificity: 1.0000
 
 Reporte de clasificación (VALIDACIÓN):
               precision    recall  f1-score   support
 
-           0       1.00      0.92      0.96        25
-           1       0.93      1.00      0.96        25
+           0       1.00      1.00      1.00        21
+           1       1.00      1.00      1.00        28
 
-    accuracy                           0.96        50
-   macro avg       0.96      0.96      0.96        50
-weighted avg       0.96      0.96      0.96        50
+    accuracy                           1.00        49
+   macro avg       1.00      1.00      1.00        49
+weighted avg       1.00      1.00      1.00        49
 
 
 Matriz de confusión (VALIDACIÓN):
-[[23  2]
- [ 0 25]]
+[[21  0]
+ [ 0 28]]
 
 --- TEST ---
-Accuracy: 0.9735
-F1: 0.9864
-Auc: 1.0000
+Accuracy: 0.9896
+F1: 0.9937
+Auc: 0.9977
 Precision: 1.0000
-Recall: 0.9731
+Recall: 0.9875
 Specificity: 1.0000
 
 Reporte de clasificación (TEST):
               precision    recall  f1-score   support
 
-           0       0.38      1.00      0.55         9
-           1       1.00      0.97      0.99       557
+           0       0.94      1.00      0.97        16
+           1       1.00      0.99      0.99        80
 
-    accuracy                           0.97       566
-   macro avg       0.69      0.99      0.77       566
-weighted avg       0.99      0.97      0.98       566
+    accuracy                           0.99        96
+   macro avg       0.97      0.99      0.98        96
+weighted avg       0.99      0.99      0.99        96
 
 
 Matriz de confusión (TEST):
-[[  9   0]
- [ 15 542]]
+[[16  0]
+ [ 1 79]]

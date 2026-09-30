@@ -1,0 +1,60 @@
+
+Resultados del modelo XGBoost (Clasificación Binaria)
+Base de datos utilizada: Argelia
+
+Hiperparámetros: {
+  "n_estimators": 227,
+  "max_depth": 5,
+  "learning_rate": 0.10750424895954762,
+  "subsample": 0.8799424001607664,
+  "colsample_bytree": 0.7984584848170075,
+  "reg_alpha": 1.2564625920631791,
+  "reg_lambda": 2.2125807985747796,
+  "gamma": 4.834219611510126
+}
+
+--- VALIDACIÓN ---
+Accuracy: 1.0000
+F1: 1.0000
+Auc: 1.0000
+Precision: 1.0000
+Recall: 1.0000
+Specificity: 1.0000
+
+Reporte de clasificación (VALIDACIÓN):
+              precision    recall  f1-score   support
+
+           0       1.00      1.00      1.00        21
+           1       1.00      1.00      1.00        28
+
+    accuracy                           1.00        49
+   macro avg       1.00      1.00      1.00        49
+weighted avg       1.00      1.00      1.00        49
+
+
+Matriz de confusión (VALIDACIÓN):
+[[21  0]
+ [ 0 28]]
+
+--- TEST ---
+Accuracy: 0.9896
+F1: 0.9937
+Auc: 1.0000
+Precision: 1.0000
+Recall: 0.9875
+Specificity: 1.0000
+
+Reporte de clasificación (TEST):
+              precision    recall  f1-score   support
+
+           0       0.94      1.00      0.97        16
+           1       1.00      0.99      0.99        80
+
+    accuracy                           0.99        96
+   macro avg       0.97      0.99      0.98        96
+weighted avg       0.99      0.99      0.99        96
+
+
+Matriz de confusión (TEST):
+[[16  0]
+ [ 1 79]]

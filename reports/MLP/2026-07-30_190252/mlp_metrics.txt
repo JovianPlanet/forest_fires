@@ -1,0 +1,55 @@
+
+Resultados MLP — 3550 sint. (Clasificación Binaria)
+Base de datos utilizada: Argelia
+
+Hiperparámetros: {
+  "hdims": 131,
+  "lr": 0.0011765141471087837,
+  "batch_size": 128
+}
+
+--- VALIDACIÓN ---
+Accuracy: 0.9184
+F1: 0.9286
+Auc: 0.9881
+Precision: 0.9286
+Recall: 0.9286
+Specificity: 0.9048
+
+Reporte de clasificación (VALIDACIÓN):
+              precision    recall  f1-score   support
+
+         0.0       0.90      0.90      0.90        21
+         1.0       0.93      0.93      0.93        28
+
+    accuracy                           0.92        49
+   macro avg       0.92      0.92      0.92        49
+weighted avg       0.92      0.92      0.92        49
+
+
+Matriz de confusión (VALIDACIÓN):
+[[19  2]
+ [ 2 26]]
+
+--- TEST ---
+Accuracy: 0.9896
+F1: 0.9938
+Auc: 1.0000
+Precision: 0.9877
+Recall: 1.0000
+Specificity: 0.9375
+
+Reporte de clasificación (TEST):
+              precision    recall  f1-score   support
+
+         0.0       1.00      0.94      0.97        16
+         1.0       0.99      1.00      0.99        80
+
+    accuracy                           0.99        96
+   macro avg       0.99      0.97      0.98        96
+weighted avg       0.99      0.99      0.99        96
+
+
+Matriz de confusión (TEST):
+[[15  1]
+ [ 0 80]]

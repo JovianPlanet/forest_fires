@@ -1,55 +1,55 @@
 
-Resultados del modelo MLP — 5650 sintéticos (Clasificación Binaria)
+Resultados MLP — 3900 sint. (Clasificación Binaria)
 Base de datos utilizada: Argelia
 
 Hiperparámetros: {
-  "hdims": 153,
-  "lr": 0.0019365489393988605,
-  "batch_size": 32
+  "hdims": 122,
+  "lr": 0.0020582698420768823,
+  "batch_size": 64
 }
 
 --- VALIDACIÓN ---
-Accuracy: 0.9800
-F1: 0.9804
-Auc: 0.9952
-Precision: 0.9615
-Recall: 1.0000
-Specificity: 0.9600
+Accuracy: 0.9388
+F1: 0.9455
+Auc: 0.9898
+Precision: 0.9630
+Recall: 0.9286
+Specificity: 0.9524
 
 Reporte de clasificación (VALIDACIÓN):
               precision    recall  f1-score   support
 
-         0.0       1.00      0.96      0.98        25
-         1.0       0.96      1.00      0.98        25
+         0.0       0.91      0.95      0.93        21
+         1.0       0.96      0.93      0.95        28
 
-    accuracy                           0.98        50
-   macro avg       0.98      0.98      0.98        50
-weighted avg       0.98      0.98      0.98        50
+    accuracy                           0.94        49
+   macro avg       0.94      0.94      0.94        49
+weighted avg       0.94      0.94      0.94        49
 
 
 Matriz de confusión (VALIDACIÓN):
-[[24  1]
- [ 0 25]]
+[[20  1]
+ [ 2 26]]
 
 --- TEST ---
-Accuracy: 0.9682
-F1: 0.9836
-Auc: 0.9919
+Accuracy: 1.0000
+F1: 1.0000
+Auc: 1.0000
 Precision: 1.0000
-Recall: 0.9677
+Recall: 1.0000
 Specificity: 1.0000
 
 Reporte de clasificación (TEST):
               precision    recall  f1-score   support
 
-         0.0       0.33      1.00      0.50         9
-         1.0       1.00      0.97      0.98       557
+         0.0       1.00      1.00      1.00        16
+         1.0       1.00      1.00      1.00        80
 
-    accuracy                           0.97       566
-   macro avg       0.67      0.98      0.74       566
-weighted avg       0.99      0.97      0.98       566
+    accuracy                           1.00        96
+   macro avg       1.00      1.00      1.00        96
+weighted avg       1.00      1.00      1.00        96
 
 
 Matriz de confusión (TEST):
-[[  9   0]
- [ 18 539]]
+[[16  0]
+ [ 0 80]]
