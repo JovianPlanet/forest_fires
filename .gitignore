@@ -48,3 +48,4 @@ Thumbs.db
 *.joblib
 *.nc
 best_models/
+mdimgs/
