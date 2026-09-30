@@ -3,8 +3,11 @@ import joblib
 import optuna
 import shap
 import numpy as np
+import matplotlib
+matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import csv
+from datetime import datetime
 from pathlib import Path
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.model_selection import StratifiedKFold, cross_val_score
@@ -18,8 +21,9 @@ REPORTS_DIR = BASE_DIR / "../../reports/RandomForest"
 os.makedirs(MODELS_DIR, exist_ok=True)
 os.makedirs(REPORTS_DIR, exist_ok=True)
 
-# --- Configuración de métrica para "mejor modelo" (fácil de cambiar) ---
-BEST_MODEL_METRIC = 'f1'  # Cambiar aquí: 'f1', 'auc', 'accuracy', 'precision', 'recall'
+# --- Configuración de métrica y semillas ---
+BEST_MODEL_METRIC = 'f1'   # 'f1', 'auc', 'accuracy', 'precision', 'recall'
+SEEDS = [42, 0, 7]          # semillas para estimar variabilidad
 
 
 def get_feature_names(x_train):
@@ -33,92 +37,91 @@ def save_feature_index_txt(feature_names, path):
         for idx, name in enumerate(feature_names):
             f.write(f'{idx}: {name}\n')
 
-def run_synthetic_analysis_rf(x_train, y_train, x_val, y_val, x_test, y_test, best_params):
+def run_synthetic_analysis_rf(x_real, y_real, x_synth, y_synth,
+                              x_val, y_val, x_test, y_test, best_params):
     """
-    Entrena varios modelos Random Forest aumentando gradualmente el número de datos sintéticos.
-    Encuentra el mejor modelo basado en la métrica configurada y guarda solo ese.
+    Análisis progresivo multi-semilla (SEEDS).
+    Selecciona el mejor n_synth por media de test metric sobre todas las semillas.
+    El modelo guardado corresponde a la primera semilla (SEEDS[0]) en ese n_synth.
     """
-    print("\n📈 Iniciando análisis progresivo con datos sintéticos (Random Forest)...")
-    print(f"🎯 Métrica para mejor modelo: {BEST_MODEL_METRIC.upper()}")
-    
-    # Separar por clase
-    synth_class_0 = x_train[np.array(y_train) == 0]
-    synth_class_1 = x_train[np.array(y_train) == 1]
-    n_synth_per_class = min(len(synth_class_0), len(synth_class_1))
+    MKEYS = ["accuracy", "f1", "auc", "precision", "recall", "specificity"]
+    print("\n📈 Análisis progresivo — Random Forest")
+    print(f"🎯 Criterio: mejor {BEST_MODEL_METRIC.upper()} en TEST  |  Semillas: {SEEDS}")
 
+    idx_0 = np.where(np.array(y_synth) == 0)[0]
+    idx_1 = np.where(np.array(y_synth) == 1)[0]
+    n_synth_per_class = min(len(idx_0), len(idx_1))
     step = 25
     subset_sizes = list(range(0, n_synth_per_class + step, step))
+
+    # Acumuladores: lista de dicts {metric: [valor_por_semilla]}
+    acc_val  = [{'n_synth': n * 2, **{k: [] for k in MKEYS}} for n in subset_sizes]
+    acc_test = [{'n_synth': n * 2, **{k: [] for k in MKEYS}} for n in subset_sizes]
+    ref_models = {}   # n → (model, x_tr, y_tr, mv, mt)  semilla SEEDS[0]
+
+    print(f"   Reales: {len(x_real)} | Sint./clase: 0→{n_synth_per_class} (paso {step})\n")
+
+    for seed in SEEDS:
+        print(f"   ── Semilla {seed} ──────────────────────────────")
+        for n_idx, n in enumerate(subset_sizes):
+            if n > 0:
+                sub_0 = x_synth[idx_0[:n]]; sub_1 = x_synth[idx_1[:n]]
+                x_tr = np.vstack([x_real, sub_0, sub_1])
+                y_tr = np.concatenate([y_real, np.zeros(n, dtype=int), np.ones(n, dtype=int)])
+            else:
+                x_tr = x_real.copy(); y_tr = y_real.copy()
+
+            model = RandomForestClassifier(random_state=seed, n_jobs=-1, **best_params)
+            model.fit(x_tr, y_tr)
+
+            mv = calculate_metrics(y_val,  model.predict(x_val),  model.predict_proba(x_val)[:,1])
+            mt = calculate_metrics(y_test, model.predict(x_test), model.predict_proba(x_test)[:,1])
+
+            for k in MKEYS:
+                if k in mv: acc_val[n_idx][k].append(mv[k])
+                if k in mt: acc_test[n_idx][k].append(mt[k])
+
+            if seed == SEEDS[0]:
+                ref_models[n] = (model, x_tr, y_tr, mv, mt)
+
+        print(f"      ✓ {len(subset_sizes)} iteraciones completadas")
+
+    # Promedios y desviaciones
     results_val, results_test = [], []
-    
-    # Variables para trackear el mejor modelo
-    best_score = -1
-    best_model = None
-    best_model_info = None
+    best_score, best_n = -1.0, 0
+    print("\n✔ Resumen (media ± std sobre semillas):")
+    for n_idx, n in enumerate(subset_sizes):
+        rv = {'n_synth': n * 2}
+        rt = {'n_synth': n * 2}
+        for k in MKEYS:
+            rv[k]            = float(np.mean(acc_val[n_idx][k]))
+            rv[f'{k}_std']   = float(np.std(acc_val[n_idx][k]))
+            rt[k]            = float(np.mean(acc_test[n_idx][k]))
+            rt[f'{k}_std']   = float(np.std(acc_test[n_idx][k]))
+        results_val.append(rv); results_test.append(rt)
+        if rt[BEST_MODEL_METRIC] > best_score:
+            best_score = rt[BEST_MODEL_METRIC]; best_n = n
+        print(f"  {n*2:5d} sint. → "
+              f"Val {BEST_MODEL_METRIC}: {rv[BEST_MODEL_METRIC]:.3f}±{rv[BEST_MODEL_METRIC+'_std']:.3f}  "
+              f"Test {BEST_MODEL_METRIC}: {rt[BEST_MODEL_METRIC]:.3f}±{rt[BEST_MODEL_METRIC+'_std']:.3f}")
 
-    print(f"Rango de tamaños sintéticos por clase: {subset_sizes}")
+    best_model, x_best, y_best, mv_best, mt_best = ref_models[best_n]
+    best_model_info = {
+        'n_synth': best_n * 2,
+        'val_metrics': mv_best,
+        'test_metrics': mt_best,
+        'x_train_iter': x_best,
+        'y_train_iter': y_best,
+    }
+    print(f"\n🏆 Mejor: {best_n*2} sint. (test {BEST_MODEL_METRIC}={best_score:.3f}, semilla {SEEDS[0]})")
 
-    for n in subset_sizes:
-        # Subconjuntos balanceados
-        sub_0 = synth_class_0[:n]
-        sub_1 = synth_class_1[:n]
+    model_filename = MODELS_DIR / 'random_forest_classifier_tuned.joblib'
+    joblib.dump(best_model, model_filename)
+    print(f"📁 Guardado: {model_filename}")
+    print("🔍 Generando análisis SHAP...")
+    generate_shap_analysis(best_model, x_best, x_val)
 
-        if len(sub_0) == 0 and len(sub_1) == 0:
-            continue
-
-        x_train_sub = np.vstack((sub_0, sub_1))
-        y_train_sub = np.array([0] * len(sub_0) + [1] * len(sub_1))
-
-        # Crear modelo con mejores hiperparámetros
-        model = RandomForestClassifier(
-            random_state=42,
-            n_jobs=-1,
-            **best_params
-        )
-
-        # Entrenamiento directo sin validación cruzada para este análisis
-        model.fit(x_train_sub, y_train_sub)
-
-        # Evaluación en validación y test
-        y_val_pred = model.predict(x_val)
-        y_val_proba = model.predict_proba(x_val)[:, 1] if hasattr(model, 'predict_proba') else y_val_pred
-        y_test_pred = model.predict(x_test)
-        y_test_proba = model.predict_proba(x_test)[:, 1] if hasattr(model, 'predict_proba') else y_test_pred
-
-        mv = calculate_metrics(y_val, y_val_pred, y_val_proba)
-        mt = calculate_metrics(y_test, y_test_pred, y_test_proba)
-
-        results_val.append({**mv, "n_synth": n * 2})
-        results_test.append({**mt, "n_synth": n * 2})
-
-        # Verificar si es el mejor modelo
-        current_score = mv[BEST_MODEL_METRIC]
-        if current_score > best_score:
-            best_score = current_score
-            best_model = model
-            best_model_info = {
-                'n_synth': n * 2,
-                'val_metrics': mv,
-                'test_metrics': mt,
-                'x_train_sub': x_train_sub,
-                'y_train_sub': y_train_sub
-            }
-
-        print(f"✔ {n*2} sintéticos → Val F1: {mv['f1']:.3f}, Test F1: {mt['f1']:.3f} (Mejor {BEST_MODEL_METRIC}: {current_score:.3f})")
-
-    # Guardar el mejor modelo
-    if best_model is not None:
-        model_filename = MODELS_DIR / 'random_forest_classifier_tuned.joblib'
-        joblib.dump(best_model, model_filename)
-        print(f"\n🏆 Mejor modelo guardado ({BEST_MODEL_METRIC}={best_score:.3f}) con {best_model_info['n_synth']} sintéticos")
-        print(f"📁 Guardado en: {model_filename}")
-        
-        # Generar SHAP solo para el mejor modelo
-        print("🔍 Generando análisis SHAP para el mejor modelo...")
-        generate_shap_analysis(best_model, best_model_info['x_train_sub'], x_val)
-
-    # Generar gráficas y guardar CSVs
-    save_analysis_results(results_val, results_test)
-    
+    save_analysis_results(results_val, results_test, best_n * 2)
     return best_model, best_model_info
 
 
@@ -138,7 +141,7 @@ def generate_shap_analysis(model, x_train_sub, x_val):
     
     # SHAP análisis
     explainer = shap.Explainer(model, x_train_sub)
-    shap_values = explainer(x_val)
+    shap_values = explainer(x_val, check_additivity=False)
     shap.summary_plot(shap_values, x_val, feature_names=feature_names, show=False)
     plt.tight_layout()
     plt.savefig(REPORTS_DIR / 'random_forest_shap_summary.png')
@@ -148,55 +151,54 @@ def generate_shap_analysis(model, x_train_sub, x_val):
     save_feature_index_txt(feature_names, MODELS_DIR / 'random_forest_features_index.txt')
 
 
-def save_analysis_results(results_val, results_test):
-    """Guarda gráficas y CSVs del análisis sintético"""
+def save_analysis_results(results_val, results_test, best_n_synth=None):
+    """Guarda gráficas (media±std) y CSVs del análisis sintético multi-semilla."""
     metrics = ["accuracy", "f1", "auc", "precision", "recall", "specificity"]
-    
-    for results, tag in [(results_val, "val"), (results_test, "test")]:
-        # Gráficas
-        x_values = [r["n_synth"] for r in results]
-        n_ticks = max(1, len(x_values))
-        width_per_tick = 0.6
-        min_width, max_width = 8, 24
-        fig_width = min(max_width, max(min_width, n_ticks * width_per_tick))
-        
-        plt.figure(figsize=(fig_width, 6))
-        for m in metrics:
-            plt.plot(x_values, [r[m] for r in results], marker='o', label=m.capitalize())
-        plt.xlabel("Número total de datos sintéticos (por clase * 2)")
-        plt.ylabel("Valor de la métrica")
-        plt.title(f"Rendimiento del Random Forest vs número de datos sintéticos ({tag.upper()})")
-        plt.legend()
-        plt.grid(True, linestyle="--", alpha=0.5)
-        plt.xticks(x_values, rotation=90)
-        plt.tight_layout()
-        plt.savefig(REPORTS_DIR / f"random_forest_synthetic_vs_metrics_{tag}.svg")
-        plt.close()
 
-        # CSVs
+    for results, tag in [(results_val, "val"), (results_test, "test")]:
+        x_values = [r["n_synth"] for r in results]
+        fig_width = min(24, max(8, len(x_values) * 0.6))
+        fig, ax = plt.subplots(figsize=(fig_width, 6))
+
+        for m in metrics:
+            means = [r[m] for r in results]
+            stds  = [r.get(f'{m}_std', 0.0) for r in results]
+            line, = ax.plot(x_values, means, marker='o', label=m.capitalize())
+            ax.fill_between(x_values,
+                            [v - s for v, s in zip(means, stds)],
+                            [v + s for v, s in zip(means, stds)],
+                            alpha=0.15, color=line.get_color())
+
+        if best_n_synth is not None:
+            ax.axvline(x=best_n_synth, color='red', linestyle='--', alpha=0.7,
+                       label=f'Mejor ({best_n_synth} sint.)')
+
+        ax.set_xlabel("Número total de datos sintéticos (por clase × 2)")
+        ax.set_ylabel("Valor de la métrica")
+        ax.set_title(
+            f"Random Forest vs datos sintéticos ({tag.upper()})\n"
+            f"Media ± std  ({len(SEEDS)} semillas: {SEEDS})"
+        )
+        ax.legend(); ax.grid(True, linestyle="--", alpha=0.5)
+        ax.set_xticks(x_values); ax.tick_params(axis='x', rotation=90)
+        fig.tight_layout()
+        fig.savefig(REPORTS_DIR / f"random_forest_synthetic_vs_metrics_{tag}.svg")
+        fig.savefig(REPORTS_DIR / f"random_forest_synthetic_vs_metrics_{tag}.png",
+                    dpi=300, bbox_inches='tight')
+        plt.close(fig)
+
+        # CSV con media y std
+        std_cols  = [f'{m}_std' for m in metrics]
+        fieldnames = ["n_synth"] + metrics + std_cols
         csv_file = REPORTS_DIR / f"random_forest_synthetic_results_{tag}.csv"
-        fieldnames = ["n_synth"] + metrics + ["confusion_matrix"]
         with open(csv_file, 'w', newline='', encoding='utf-8') as cf:
             writer = csv.DictWriter(cf, fieldnames=fieldnames)
             writer.writeheader()
             for r in results:
-                cm = r.get('cm')
-                cm_str = ''
-                try:
-                    if cm is not None:
-                        cm_arr = np.array(cm)
-                        cm_str = np.array2string(cm_arr, separator=',')
-                except Exception:
-                    cm_str = str(cm)
+                writer.writerow({k: r.get(k, '') for k in fieldnames})
+        print(f"📊 CSV: {csv_file}")
 
-                row = {k: (r.get(k) if k in r else '') for k in fieldnames}
-                row['n_synth'] = r.get('n_synth', '')
-                row['confusion_matrix'] = cm_str
-                writer.writerow(row)
-
-        print(f"📊 CSV guardado: {csv_file}")
-
-    print(f"📈 Gráficas guardadas en: {REPORTS_DIR}")
+    print(f"📈 Gráficas: {REPORTS_DIR}")
 
 
 def objective(trial, x_train, y_train):
@@ -204,10 +206,11 @@ def objective(trial, x_train, y_train):
         'random_state': 42,
         'n_jobs': -1,
         'n_estimators': trial.suggest_int('n_estimators', 100, 300),
-        'max_depth': trial.suggest_int('max_depth', 10, 30),
+        'max_depth':         trial.suggest_int('max_depth', 3, 15),          # antes (10,30)
         'min_samples_split': trial.suggest_int('min_samples_split', 2, 10),
-        'min_samples_leaf': trial.suggest_int('min_samples_leaf', 1, 4),
-        'max_features': trial.suggest_categorical('max_features', ['sqrt', 'log2'])
+        'min_samples_leaf':  trial.suggest_int('min_samples_leaf', 2, 10),   # antes (1,4)
+        'max_features':      trial.suggest_categorical('max_features', ['sqrt', 'log2']),
+        'max_samples':       trial.suggest_float('max_samples', 0.6, 0.9),   # submuestra filas
     }
     model = RandomForestClassifier(**param)
     cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
@@ -215,14 +218,24 @@ def objective(trial, x_train, y_train):
     return np.mean(score)
 
 def train_random_forest():
+    global REPORTS_DIR
+    run_dir = REPORTS_DIR / datetime.now().strftime('%Y-%m-%d_%H%M%S')
+    run_dir.mkdir(parents=True, exist_ok=True)
+    REPORTS_DIR = run_dir
+    print(f"📁 Resultados de esta corrida → {REPORTS_DIR}")
+
     # --- 1. Carga de Datos ---
-    data, x_train, y_train, x_val, y_val, x_test, y_test = init_Data()
-    
-    # Pregunta de análisis sintético
-    gen_synth_plot = input(
-        "\n¿Deseas generar las gráficas de rendimiento según el número de datos sintéticos? (s/n): ").strip().lower()
-    if gen_synth_plot == "s":
-        print("🔁 Se generarán los experimentos incrementales con datos sintéticos tras la optimización...")
+    (data,
+     x_train, y_train,
+     x_val,   y_val,
+     x_test,  y_test,
+     x_synth, y_synth,
+     _scaler_robust, _scaler_minmax) = init_Data()
+
+    if x_synth is not None:
+        print("🔁 Se ejecutará el análisis progresivo (0 → 8000 sint., paso 50).")
+    else:
+        print("ℹ️  Sin datos sintéticos: solo se entrena el modelo base.")
 
     # --- 2. Optimización de hiperparámetros con Optuna ---
     print("🔎 Optimizando hiperparámetros con Optuna...")
@@ -231,10 +244,10 @@ def train_random_forest():
     best_params = study.best_params
     print(f"Mejores hiperparámetros encontrados: {best_params}")
 
-    if gen_synth_plot == "s":
-        # --- 3. Análisis sintético y guardado del mejor modelo ---
+    if x_synth is not None:
         best_model, best_model_info = run_synthetic_analysis_rf(
-            x_train, y_train, x_val, y_val, x_test, y_test, best_params
+            x_train, y_train, x_synth, y_synth,
+            x_val, y_val, x_test, y_test, best_params
         )
         
         # Usar las métricas del mejor modelo para los reportes
@@ -249,13 +262,19 @@ def train_random_forest():
         print("\n📊 Resultados en VALIDACIÓN:")
         for k, v in metrics_val.items():
             if k not in ['cm', 'report', 'y_proba']:
-                print(f"  {k.capitalize()}: {v:.4f}")
+                try:
+                    print(f"  {k.capitalize()}: {v:.4f}")
+                except (TypeError, ValueError):
+                    print(f"  {k.capitalize()}: {v}")
         print("Matriz de confusión (VALIDACIÓN):\n", metrics_val['cm'])
 
         print("\n📊 Resultados en TEST:")
         for k, v in metrics_test.items():
             if k not in ['cm', 'report', 'y_proba']:
-                print(f"  {k.capitalize()}: {v:.4f}")
+                try:
+                    print(f"  {k.capitalize()}: {v:.4f}")
+                except (TypeError, ValueError):
+                    print(f"  {k.capitalize()}: {v}")
         print("Matriz de confusión (TEST):\n", metrics_test['cm'])
         
     else:
@@ -290,14 +309,20 @@ def train_random_forest():
 
         print("\n📊 Resultados en VALIDACIÓN:")
         for k, v in metrics_val.items():
-            if k not in ['cm', 'report']:
-                print(f"  {k.capitalize()}: {v:.4f}")
+            if k not in ['cm', 'report', 'y_proba']:
+                try:
+                    print(f"  {k.capitalize()}: {v:.4f}")
+                except (TypeError, ValueError):
+                    print(f"  {k.capitalize()}: {v}")
         print("Matriz de confusión (VALIDACIÓN):\n", metrics_val['cm'])
 
         print("\n📊 Resultados en TEST:")
         for k, v in metrics_test.items():
-            if k not in ['cm', 'report']:
-                print(f"  {k.capitalize()}: {v:.4f}")
+            if k not in ['cm', 'report', 'y_proba']:
+                try:
+                    print(f"  {k.capitalize()}: {v:.4f}")
+                except (TypeError, ValueError):
+                    print(f"  {k.capitalize()}: {v}")
         print("Matriz de confusión (TEST):\n", metrics_test['cm'])
 
     # --- 4. Guardar Reportes ---

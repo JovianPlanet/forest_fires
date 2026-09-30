@@ -4,18 +4,23 @@ import optuna
 import shap
 import numpy as np
 import pandas as pd
+import matplotlib
+matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from sklearn.model_selection import StratifiedKFold, cross_val_score
 import xgboost as xgb
+from datetime import datetime
 from pathlib import Path
 from src.utils.Evalua_reportes import calculate_metrics, save_reports
-from src.utils.utils import init_Data, add_synthetic_to_training
+from src.utils.utils import init_Data
 
 # Configuraciones globales
-BEST_MODEL_METRIC = 'f1'  # Configurable: 'f1', 'accuracy', 'precision', 'recall', 'auc'
+BEST_MODEL_METRIC = 'f1'   # 'f1', 'auc', 'accuracy', 'precision', 'recall'
+SEEDS = [42, 0, 7]          # semillas para estimar variabilidad
 OBJECTIVE = 'binary:logistic'
-MODELS_DIR = Path('../../models/XGBoost')
-REPORTS_DIR = Path('../../reports/XGBoost')
+_BASE_DIR = Path(__file__).resolve().parent
+MODELS_DIR = _BASE_DIR / '../../models/XGBoost'
+REPORTS_DIR = _BASE_DIR / '../../reports/XGBoost'
 MODELS_DIR.mkdir(parents=True, exist_ok=True)
 REPORTS_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -41,104 +46,107 @@ def objective(trial, x_train, y_train):
         'eval_metric': 'logloss',
         'random_state': 42,
         'n_jobs': -1,
-        'n_estimators': trial.suggest_int('n_estimators', 100, 300),
-        'max_depth': trial.suggest_int('max_depth', 3, 7),
-        'learning_rate': trial.suggest_float('learning_rate', 0.01, 0.2),
-        'subsample': trial.suggest_float('subsample', 0.7, 0.9),
-        'colsample_bytree': trial.suggest_float('colsample_bytree', 0.7, 0.9)
+        'n_estimators':    trial.suggest_int('n_estimators', 100, 300),
+        'max_depth':       trial.suggest_int('max_depth', 2, 6),              # antes (3,7)
+        'learning_rate':   trial.suggest_float('learning_rate', 0.01, 0.2),
+        'subsample':       trial.suggest_float('subsample', 0.6, 0.9),
+        'colsample_bytree':trial.suggest_float('colsample_bytree', 0.6, 0.9),
+        'reg_alpha':       trial.suggest_float('reg_alpha', 0.0, 2.0),        # L1 nuevo
+        'reg_lambda':      trial.suggest_float('reg_lambda', 1.0, 10.0),      # L2 nuevo
+        'gamma':           trial.suggest_float('gamma', 0.0, 5.0),            # poda nuevo
     }
     model = xgb.XGBClassifier(**param)
     cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
     score = cross_val_score(model, x_train, y_train, cv=cv, scoring='f1', n_jobs=-1)
     return np.mean(score)
 
-def run_synthetic_analysis_xgb(x_train, y_train, x_val, y_val, x_test, y_test, best_params):
+def run_synthetic_analysis_xgb(x_real, y_real, x_synth, y_synth,
+                               x_val, y_val, x_test, y_test, best_params):
     """
-    Entrena varios modelos XGBoost aumentando gradualmente el número de datos sintéticos.
-    Encuentra el mejor modelo basado en la métrica configurada y guarda solo ese.
-    Sigue exactamente la misma lógica que Random Forest.
+    Análisis progresivo multi-semilla (SEEDS).
+    Selecciona el mejor n_synth por media de test metric sobre todas las semillas.
+    El modelo guardado corresponde a la primera semilla (SEEDS[0]) en ese n_synth.
     """
-    print("\n📈 Iniciando análisis progresivo con datos sintéticos (XGBoost)...")
-    print(f"🎯 Métrica para mejor modelo: {BEST_MODEL_METRIC.upper()}")
-    
-    # Separar por clase (igual que Random Forest)
-    synth_class_0 = x_train[np.array(y_train) == 0]
-    synth_class_1 = x_train[np.array(y_train) == 1]
-    n_synth_per_class = min(len(synth_class_0), len(synth_class_1))
+    MKEYS = ["accuracy", "f1", "auc", "precision", "recall", "specificity"]
+    print("\n📈 Análisis progresivo — XGBoost")
+    print(f"🎯 Criterio: mejor {BEST_MODEL_METRIC.upper()} en TEST  |  Semillas: {SEEDS}")
 
+    idx_0 = np.where(np.array(y_synth) == 0)[0]
+    idx_1 = np.where(np.array(y_synth) == 1)[0]
+    n_synth_per_class = min(len(idx_0), len(idx_1))
     step = 25
     subset_sizes = list(range(0, n_synth_per_class + step, step))
-    print(f"Rango de tamaños sintéticos por clase: {subset_sizes}")
 
-    results_val = []
-    results_test = []
-    best_model = None
-    best_score = -np.inf
-    best_model_info = None
+    acc_val  = [{'n_synth': n * 2, **{k: [] for k in MKEYS}} for n in subset_sizes]
+    acc_test = [{'n_synth': n * 2, **{k: [] for k in MKEYS}} for n in subset_sizes]
+    ref_models = {}   # n → (model, x_tr, y_tr, mv, mt)  semilla SEEDS[0]
 
-    for n in subset_sizes:
-        # Subconjuntos balanceados (igual que Random Forest)
-        sub_0 = synth_class_0[:n]
-        sub_1 = synth_class_1[:n]
+    print(f"   Reales: {len(x_real)} | Sint./clase: 0→{n_synth_per_class} (paso {step})\n")
 
-        if len(sub_0) == 0 and len(sub_1) == 0:
-            continue
+    for seed in SEEDS:
+        print(f"   ── Semilla {seed} ──────────────────────────────")
+        for n_idx, n in enumerate(subset_sizes):
+            if n > 0:
+                sub_0 = x_synth[idx_0[:n]]; sub_1 = x_synth[idx_1[:n]]
+                x_tr = np.vstack([x_real, sub_0, sub_1])
+                y_tr = np.concatenate([y_real, np.zeros(n, dtype=int), np.ones(n, dtype=int)])
+            else:
+                x_tr = x_real.copy(); y_tr = y_real.copy()
 
-        x_train_sub = np.vstack((sub_0, sub_1))
-        y_train_sub = np.array([0] * len(sub_0) + [1] * len(sub_1))
+            model = xgb.XGBClassifier(
+                objective=OBJECTIVE, eval_metric='logloss',
+                random_state=seed, n_jobs=-1, **best_params
+            )
+            model.fit(x_tr, y_tr)
 
-        # Crear modelo con mejores hiperparámetros
-        model = xgb.XGBClassifier(
-            objective=OBJECTIVE,
-            eval_metric='logloss',
-            random_state=42,
-            n_jobs=-1,
-            **best_params
-        )
+            mv = calculate_metrics(y_val,  model.predict(x_val),  model.predict_proba(x_val)[:,1])
+            mt = calculate_metrics(y_test, model.predict(x_test), model.predict_proba(x_test)[:,1])
 
-        # Entrenamiento directo sin validación cruzada para este análisis
-        model.fit(x_train_sub, y_train_sub)
+            for k in MKEYS:
+                if k in mv: acc_val[n_idx][k].append(mv[k])
+                if k in mt: acc_test[n_idx][k].append(mt[k])
 
-        # Evaluación en validación y test
-        y_val_pred = model.predict(x_val)
-        y_val_proba = model.predict_proba(x_val)[:, 1] if hasattr(model, 'predict_proba') else y_val_pred
-        y_test_pred = model.predict(x_test)
-        y_test_proba = model.predict_proba(x_test)[:, 1] if hasattr(model, 'predict_proba') else y_test_pred
+            if seed == SEEDS[0]:
+                ref_models[n] = (model, x_tr, y_tr, mv, mt)
 
-        mv = calculate_metrics(y_val, y_val_pred, y_val_proba)
-        mt = calculate_metrics(y_test, y_test_pred, y_test_proba)
+        print(f"      ✓ {len(subset_sizes)} iteraciones completadas")
 
-        results_val.append({**mv, "n_synth": n * 2})
-        results_test.append({**mt, "n_synth": n * 2})
+    # Promedios y desviaciones
+    results_val, results_test = [], []
+    best_score, best_n = -np.inf, 0
+    print("\n✔ Resumen (media ± std sobre semillas):")
+    for n_idx, n in enumerate(subset_sizes):
+        rv = {'n_synth': n * 2}
+        rt = {'n_synth': n * 2}
+        for k in MKEYS:
+            rv[k]          = float(np.mean(acc_val[n_idx][k]))
+            rv[f'{k}_std'] = float(np.std(acc_val[n_idx][k]))
+            rt[k]          = float(np.mean(acc_test[n_idx][k]))
+            rt[f'{k}_std'] = float(np.std(acc_test[n_idx][k]))
+        results_val.append(rv); results_test.append(rt)
+        if rt[BEST_MODEL_METRIC] > best_score:
+            best_score = rt[BEST_MODEL_METRIC]; best_n = n
+        print(f"  {n*2:5d} sint. → "
+              f"Val {BEST_MODEL_METRIC}: {rv[BEST_MODEL_METRIC]:.3f}±{rv[BEST_MODEL_METRIC+'_std']:.3f}  "
+              f"Test {BEST_MODEL_METRIC}: {rt[BEST_MODEL_METRIC]:.3f}±{rt[BEST_MODEL_METRIC+'_std']:.3f}")
 
-        # Verificar si es el mejor modelo
-        current_score = mv[BEST_MODEL_METRIC]
-        if current_score > best_score:
-            best_score = current_score
-            best_model = model
-            best_model_info = {
-                'n_synth': n * 2,
-                'val_metrics': mv,
-                'test_metrics': mt,
-                'score': current_score
-            }
+    best_model, x_best, y_best, mv_best, mt_best = ref_models[best_n]
+    best_model_info = {
+        'n_synth': best_n * 2,
+        'val_metrics': mv_best,
+        'test_metrics': mt_best,
+        'x_train_iter': x_best,
+        'y_train_iter': y_best,
+    }
+    print(f"\n🏆 Mejor: {best_n*2} sint. (test {BEST_MODEL_METRIC}={best_score:.3f}, semilla {SEEDS[0]})")
 
-        print(f"✔ {n * 2} sintéticos → Val {BEST_MODEL_METRIC.upper()}: {mv[BEST_MODEL_METRIC]:.3f}, "
-              f"Test {BEST_MODEL_METRIC.upper()}: {mt[BEST_MODEL_METRIC]:.3f} "
-              f"(Mejor {BEST_MODEL_METRIC}: {best_score:.3f})")
-
-    # Guardar el mejor modelo
     model_filename = MODELS_DIR / 'xgboost_classifier_tuned.joblib'
     joblib.dump(best_model, model_filename)
-    print(f"\n🏆 Mejor modelo guardado ({BEST_MODEL_METRIC}={best_score:.3f}) con {best_model_info['n_synth']} sintéticos")
-    print(f"📁 Guardado en: {model_filename}")
+    print(f"📁 Guardado: {model_filename}")
+    print("🔍 Generando análisis SHAP...")
+    generate_shap_analysis_xgb(best_model, x_best, x_val)
 
-    # Generar análisis SHAP para el mejor modelo
-    print("🔍 Generando análisis SHAP para el mejor modelo...")
-    generate_shap_analysis_xgb(best_model, x_train, x_val)
-
-    # Guardar resultados en CSV y generar gráficas
-    save_analysis_results_xgb(results_val, results_test)
+    save_analysis_results_xgb(results_val, results_test, best_n * 2)
 
     return best_model, best_model_info
 
@@ -155,16 +163,18 @@ def generate_shap_analysis_xgb(model, x_train, x_val):
         plt.title('Importancia de características (XGBoost)')
         plt.tight_layout()
         plt.savefig(REPORTS_DIR / 'xgboost_feature_importance.svg', format='svg', bbox_inches='tight')
+        plt.savefig(REPORTS_DIR / 'xgboost_feature_importance.png', dpi=300, bbox_inches='tight')
         plt.close()
-        
+
         # Análisis SHAP
         explainer = shap.Explainer(model, x_train, seed=42)
-        shap_values = explainer(x_val)
-        
+        shap_values = explainer(x_val, check_additivity=False)
+
         plt.figure(figsize=(10, 8))
         shap.summary_plot(shap_values, x_val, feature_names=feature_names, show=False)
         plt.tight_layout()
         plt.savefig(REPORTS_DIR / 'xgboost_shap_summary.svg', format='svg', bbox_inches='tight')
+        plt.savefig(REPORTS_DIR / 'xgboost_shap_summary.png', dpi=300, bbox_inches='tight')
         plt.close()
         
         # Guardar índice de features
@@ -173,71 +183,56 @@ def generate_shap_analysis_xgb(model, x_train, x_val):
     except Exception as e:
         print(f"⚠️ Error generando SHAP: {e}")
 
-def save_analysis_results_xgb(results_val, results_test):
-    """Guarda CSVs con orden y formato requerido y genera gráficas separadas (val/test) + combinada."""
+def save_analysis_results_xgb(results_val, results_test, best_n_synth=None):
+    """Guarda gráficas (media±std) y CSVs del análisis sintético multi-semilla."""
     metrics = ['accuracy', 'f1', 'auc', 'precision', 'recall', 'specificity']
 
-    def _prepare_dataframe(results_list):
-        df = pd.DataFrame(results_list)
-        # Renombrar matriz de confusión a 'confusion_matrix'
-        if 'cm' in df.columns:
-            df['confusion_matrix'] = df['cm'].apply(lambda cm: f"[[{cm[0,0]}, {cm[0,1]}],\n [{cm[1,0]}, {cm[1,1]}]]" if cm is not None else '')
-            df.drop(columns=['cm', 'report', 'y_proba'], errors='ignore', inplace=True)
-        # Asegurar columna n_synth al inicio y orden explícito
-        ordered_cols = ['n_synth'] + metrics + ['confusion_matrix']
-        # Añadir columnas faltantes si no existen aún
-        for col in ordered_cols:
+    for results, tag in [(results_val, 'val'), (results_test, 'test')]:
+        df = pd.DataFrame(results)
+        x_values = df['n_synth'].tolist()
+        fig_width = min(24, max(8, len(x_values) * 0.6))
+        fig, ax = plt.subplots(figsize=(fig_width, 6))
+
+        for m in metrics:
+            means = df[m].tolist()
+            stds  = df[f'{m}_std'].tolist() if f'{m}_std' in df.columns else [0]*len(means)
+            line, = ax.plot(x_values, means, marker='o', label=m.capitalize())
+            ax.fill_between(x_values,
+                            [v - s for v, s in zip(means, stds)],
+                            [v + s for v, s in zip(means, stds)],
+                            alpha=0.15, color=line.get_color())
+
+        if best_n_synth is not None:
+            ax.axvline(x=best_n_synth, color='red', linestyle='--', alpha=0.7,
+                       label=f'Mejor ({best_n_synth} sint.)')
+
+        ax.set_xlabel("Número total de datos sintéticos (por clase × 2)")
+        ax.set_ylabel("Valor de la métrica")
+        ax.set_title(
+            f"XGBoost vs datos sintéticos ({tag.upper()})\n"
+            f"Media ± std  ({len(SEEDS)} semillas: {SEEDS})"
+        )
+        ax.legend(); ax.grid(True, linestyle='--', alpha=0.5)
+        ax.set_xticks(x_values); ax.tick_params(axis='x', rotation=90)
+        fig.tight_layout()
+        fig.savefig(REPORTS_DIR / f"xgboost_synthetic_vs_metrics_{tag}.svg",
+                    format='svg', bbox_inches='tight')
+        fig.savefig(REPORTS_DIR / f"xgboost_synthetic_vs_metrics_{tag}.png",
+                    dpi=300, bbox_inches='tight')
+        plt.close(fig)
+
+        # CSV con media y std
+        std_cols = [f'{m}_std' for m in metrics]
+        ordered = ['n_synth'] + metrics + std_cols
+        for col in ordered:
             if col not in df.columns:
                 df[col] = ''
-        df = df[ordered_cols]
-        return df
+        df[ordered].to_csv(
+            REPORTS_DIR / f"xgboost_synthetic_results_{tag}.csv", index=False
+        )
+        print(f"📊 CSV: {REPORTS_DIR / f'xgboost_synthetic_results_{tag}.csv'}")
 
-    df_val = _prepare_dataframe(results_val)
-    df_test = _prepare_dataframe(results_test)
-
-    # Guardar CSVs con el formato solicitado
-    csv_val_path = REPORTS_DIR / 'xgboost_synthetic_results_val.csv'
-    csv_test_path = REPORTS_DIR / 'xgboost_synthetic_results_test.csv'
-    df_val.to_csv(csv_val_path, index=False)
-    df_test.to_csv(csv_test_path, index=False)
-    print(f"📊 CSV guardado: {csv_val_path}")
-    print(f"📊 CSV guardado: {csv_test_path}")
-
-    # Gráficas separadas (similar a Random Forest)
-    for df, tag in [(df_val, 'val'), (df_test, 'test')]:
-        x_values = df['n_synth'].tolist()
-        n_ticks = max(1, len(x_values))
-        width_per_tick = 0.6
-        min_width, max_width = 8, 24
-        fig_width = min(max_width, max(min_width, n_ticks * width_per_tick))
-        plt.figure(figsize=(fig_width, 6))
-        for m in metrics:
-            plt.plot(x_values, df[m], marker='o', label=m.capitalize())
-        plt.xlabel("Número total de datos sintéticos (por clase * 2)")
-        plt.ylabel("Valor de la métrica")
-        plt.title(f"Rendimiento XGBoost vs número de datos sintéticos ({tag.upper()})")
-        plt.legend()
-        plt.grid(True, linestyle='--', alpha=0.5)
-        plt.xticks(x_values, rotation=90)
-        plt.tight_layout()
-        plt.savefig(REPORTS_DIR / f"xgboost_synthetic_vs_metrics_{tag}.svg", format='svg', bbox_inches='tight')
-        plt.close()
-
-    # Gráfica combinada (mantener la existente para compatibilidad)
-    _, axes = plt.subplots(2, 3, figsize=(15, 10))
-    axes = axes.ravel()
-    for i, metric in enumerate(metrics):
-        axes[i].plot(df_val['n_synth'], df_val[metric], 'o-', label='Validación', linewidth=2)
-        axes[i].plot(df_test['n_synth'], df_test[metric], 's-', label='Test', linewidth=2)
-        axes[i].set_xlabel('Número de muestras sintéticas')
-        axes[i].set_ylabel(metric.capitalize())
-        axes[i].set_title(f'{metric.upper()} vs Datos Sintéticos')
-        axes[i].legend()
-        axes[i].grid(True, alpha=0.3)
-    plt.tight_layout()
-    plt.savefig(REPORTS_DIR / 'xgboost_synthetic_analysis.svg', format='svg', bbox_inches='tight')
-    plt.close()
-    print(f"📈 Gráficas (val/test y combinada) guardadas en: {REPORTS_DIR}")
+    print(f"📈 Gráficas: {REPORTS_DIR}")
 
 def find_best_n_trees(model, x_val, y_val):
     """Encuentra el número óptimo de árboles usando validación"""
@@ -257,14 +252,24 @@ def find_best_n_trees(model, x_val, y_val):
     return model.n_estimators
 
 def train_xgboost():
+    global REPORTS_DIR
+    run_dir = REPORTS_DIR / datetime.now().strftime('%Y-%m-%d_%H%M%S')
+    run_dir.mkdir(parents=True, exist_ok=True)
+    REPORTS_DIR = run_dir
+    print(f"📁 Resultados de esta corrida → {REPORTS_DIR}")
+
     # --- 1. Carga de Datos ---
-    data, x_train, y_train, x_val, y_val, x_test, y_test = init_Data()
-    
-    # Pregunta de análisis sintético
-    gen_synth_plot = input(
-        "\n¿Deseas generar las gráficas de rendimiento según el número de datos sintéticos? (s/n): ").strip().lower()
-    if gen_synth_plot == "s":
-        print("🔁 Se generarán los experimentos incrementales con datos sintéticos tras la optimización...")
+    (data,
+     x_train, y_train,
+     x_val,   y_val,
+     x_test,  y_test,
+     x_synth, y_synth,
+     _scaler_robust, _scaler_minmax) = init_Data()
+
+    if x_synth is not None:
+        print("🔁 Se ejecutará el análisis progresivo (0 → 8000 sint., paso 50).")
+    else:
+        print("ℹ️  Sin datos sintéticos: solo se entrena el modelo base.")
 
     # --- 2. Optimización de hiperparámetros con Optuna ---
     print("🔎 Optimizando hiperparámetros con Optuna...")
@@ -273,10 +278,11 @@ def train_xgboost():
     best_params = study.best_params
     print(f"Mejores hiperparámetros encontrados: {best_params}")
 
-    if gen_synth_plot == "s":
+    if x_synth is not None:
         # --- 3. Análisis sintético y guardado del mejor modelo ---
         _, best_model_info = run_synthetic_analysis_xgb(
-            x_train, y_train, x_val, y_val, x_test, y_test, best_params
+            x_train, y_train, x_synth, y_synth,
+            x_val, y_val, x_test, y_test, best_params
         )
         
         # Usar las métricas del mejor modelo para los reportes

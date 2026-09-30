@@ -255,15 +255,16 @@ def standardize(x, method="standardscaler"):
     return x_scaled, scaler # ← retorna también el scaler
 
 def cargar_datos_csv():
-    # Cargar datasets ya separados
-    df_train = pd.read_csv('../../data/raw/Argelia/dataset_train_argelia.csv')
-    df_val = pd.read_csv('../../data/raw/Argelia/dataset_val_argelia.csv')
-    df_test = pd.read_csv('../../data/raw/dataset_test_combined.csv')
+    from pathlib import Path
+    _DATA = Path(__file__).resolve().parent / '../../data/raw'
+    df_train = pd.read_csv(_DATA / 'Argelia/dataset_train_argelia.csv')
+    df_val   = pd.read_csv(_DATA / 'Argelia/dataset_val_argelia.csv')
+    df_test  = pd.read_csv(_DATA / 'Portugal/dataset_test_portugal.csv')
 
     # Preparar y limpiar los datasets
     df_train = prepare_dataframe(df_algeria=df_train)
-    df_val = prepare_dataframe(df_algeria=df_val)
-    df_test = prepare_dataframe(df_algeria=df_test)
+    df_val   = prepare_dataframe(df_algeria=df_val)
+    df_test  = prepare_dataframe(df_algeria=df_test)
 
     return df_train, df_val, df_test
 

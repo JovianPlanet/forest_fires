@@ -3,6 +3,8 @@ from sklearn.metrics import (
     accuracy_score, f1_score, roc_auc_score, classification_report,
     confusion_matrix, precision_score, recall_score
 )
+import matplotlib
+matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import seaborn as sns
 import numpy as np
@@ -137,9 +139,12 @@ def save_reports(metrics_val, metrics_test, reports_dir, config, data, NombreTXT
 
     # ── Helper interno ───────────────────────────────────────────────────────
     def _save_fig(fig_path):
-        """Guarda y cierra la figura activa; imprime éxito o error."""
+        """Guarda SVG y PNG (300 dpi) de la figura activa."""
+        fig_path = str(fig_path)
+        png_path = fig_path.replace('.svg', '.png')
         try:
             plt.savefig(fig_path)
+            plt.savefig(png_path, dpi=300, bbox_inches='tight')
             print(f"  ✅ Gráfica guardada: {fig_path}")
         except Exception as e:
             print(f"  ❌ Error al guardar {fig_path}: {e}")

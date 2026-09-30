@@ -21,6 +21,7 @@ data/*
 !data/.gitkeep
 models/*
 !models/.gitkeep
+reports/
 
 
 # Cuadernos de Jupyter
@@ -40,3 +41,10 @@ Thumbs.db
 *_BASE_*.txt
 *_LOCAL_*.txt
 *_REMOTE_*.txt
+
+# Binarios, modelos y datos pesados
+*.pth
+*.pkl
+*.joblib
+*.nc
+best_models/

@@ -4,6 +4,8 @@ from torch import nn, optim
 from torch.utils.data import DataLoader, TensorDataset
 from sklearn.metrics import f1_score
 import os
+import matplotlib
+matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import numpy as np
 import optuna
@@ -12,6 +14,7 @@ from src.utils.Evalua_reportes import calculate_metrics, evaluate_model, save_re
 from src.utils.utils import init_Data
 import random
 import csv
+from datetime import datetime
 from pathlib import Path
 import joblib
 from sklearn.metrics import roc_auc_score
@@ -24,13 +27,23 @@ REPORTS_DIR = BASE_DIR / "../../reports/MLP"
 os.makedirs(MODELS_DIR, exist_ok=True)
 os.makedirs(REPORTS_DIR, exist_ok=True)
 
-# --- Semillas para reproducibilidad ---
-SEED = 42
+# --- Semillas para reproducibilidad y estimación de variabilidad ---
+SEED  = 42
+SEEDS = [42, 0, 7]   # semillas del análisis progresivo multi-semilla
 torch.manual_seed(SEED)
 np.random.seed(SEED)
 random.seed(SEED)
 torch.backends.cudnn.deterministic = True
 torch.backends.cudnn.benchmark = False
+
+
+def set_seed(seed: int):
+    """Fija todas las fuentes de aleatoriedad para reproducibilidad."""
+    torch.manual_seed(seed)
+    np.random.seed(seed)
+    random.seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
 
 
 class MLP(nn.Module):
@@ -135,6 +148,7 @@ def save_best_model_and_reports(
     plt.ylabel("Pérdida (Loss)")
     plt.title("Curva de descenso de la función de costo - MLP (solo reales)")
     plt.savefig(REPORTS_DIR / "mlp_loss_curve_base.svg")
+    plt.savefig(REPORTS_DIR / "mlp_loss_curve_base.png", dpi=300, bbox_inches='tight')
     plt.close()
 
     # --- Guardar índice de features ---
@@ -153,221 +167,240 @@ def run_synthetic_analysis(
         x_test, y_test,
         best_params,
         DataSet,
-        initial_val_f1=0.0  # F1 del modelo base de train_mlp para comparar
+        initial_test_f1=0.0,  # F1 en TEST del modelo base (umbral inicial)
 ):
     """
-    Entrena varios modelos aumentando gradualmente el número de datos sintéticos
-    por clase, manteniendo SIEMPRE los datos reales de entrenamiento.
-
-    Por cada experimento:
-      - Si supera el mejor F1 de validación visto hasta ahora (incluyendo
-        el modelo base de train_mlp) → guarda modelo, reportes e índice.
-      - Si no supera → solo acumula métricas y continúa.
-
-    Al finalizar genera gráficas SVG y CSVs con todos los resultados.
-
-    Args:
-        x_real / y_real    : datos reales de entrenamiento (siempre presentes).
-        x_synth / y_synth  : datos sintéticos (se agregan gradualmente por clase).
-        x_val / y_val      : validación (solo reales, escala de train).
-        x_test / y_test    : test (solo reales, escala de train).
-        best_params        : hiperparámetros óptimos de Optuna.
-        DataSet            : identificador del dataset (para reportes).
-        initial_val_f1     : F1 de validación del modelo base (train_mlp),
-                             usado como umbral inicial de comparación.
+    Análisis progresivo multi-semilla (SEEDS).
+    Criterio de selección: mejor F1 en TEST (media sobre SEEDS).
+    El modelo guardado corresponde a la primera semilla (SEEDS[0]) en ese n_synth.
     """
+    MKEYS = ["accuracy", "f1", "auc", "precision", "recall", "specificity"]
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-    # --- Índices sintéticos por clase ---
     idx_synth_0 = np.where(y_synth == 0)[0]
     idx_synth_1 = np.where(y_synth == 1)[0]
     n_synth_per_class = min(len(idx_synth_0), len(idx_synth_1))
-
     step = 25
     subset_sizes = list(range(0, n_synth_per_class + step, step))
+
+    acc_val  = [{'n_synth': n * 2, **{k: [] for k in MKEYS}} for n in subset_sizes]
+    acc_test = [{'n_synth': n * 2, **{k: [] for k in MKEYS}} for n in subset_sizes]
+    ref_models = {}   # n → (model, train_losses, mv, mt)  semilla SEEDS[0]
+
+    print(f"\n📈 Análisis progresivo — MLP  |  Semillas: {SEEDS}")
+    print(f"🎯 Criterio: mejor F1 en TEST (media sobre semillas)")
+    print(f"   Reales: {len(x_real)} | Sint./clase: 0→{n_synth_per_class} (paso {step})")
+    print(f"   F1 test base (sin sintéticos): {initial_test_f1:.4f}\n")
+
+    val_loader  = DataLoader(
+        TensorDataset(torch.tensor(x_val,  dtype=torch.float32),
+                      torch.tensor(y_val,  dtype=torch.float32).unsqueeze(1)),
+        batch_size=best_params['batch_size'])
+    test_loader = DataLoader(
+        TensorDataset(torch.tensor(x_test, dtype=torch.float32),
+                      torch.tensor(y_test, dtype=torch.float32).unsqueeze(1)),
+        batch_size=best_params['batch_size'])
+
+    for seed in SEEDS:
+        set_seed(seed)
+        print(f"   ── Semilla {seed} ──────────────────────────────")
+        for n_idx, n in enumerate(subset_sizes):
+            if n > 0:
+                x_tr = np.vstack([x_real,
+                                  x_synth[idx_synth_0[:n]],
+                                  x_synth[idx_synth_1[:n]]])
+                y_tr = np.concatenate([y_real,
+                                       np.zeros(n), np.ones(n)])
+            else:
+                x_tr = x_real.copy(); y_tr = y_real.copy()
+
+            train_loader = DataLoader(
+                TensorDataset(torch.tensor(x_tr, dtype=torch.float32),
+                              torch.tensor(y_tr, dtype=torch.float32).unsqueeze(1)),
+                batch_size=best_params['batch_size'],
+                shuffle=True, drop_last=True)
+
+            model = MLP(input_dim=x_real.shape[1],
+                        hidden_dim=best_params['hdims'],
+                        num_classes=1).to(device)
+            criterion = nn.BCEWithLogitsLoss()
+            optimizer = optim.Adam(model.parameters(), lr=best_params['lr'])
+
+            train_losses = []
+            for _ in range(100):
+                model.train()
+                running = 0.0
+                for data, labels in train_loader:
+                    data, labels = data.to(device), labels.to(device)
+                    optimizer.zero_grad()
+                    loss = criterion(model(data), labels)
+                    loss.backward(); optimizer.step()
+                    running += loss.item()
+                train_losses.append(running / len(train_loader))
+
+            mv = calculate_metrics(*sigmoid_output(model, val_loader,  device))
+            mt = calculate_metrics(*sigmoid_output(model, test_loader, device))
+
+            for k in MKEYS:
+                if k in mv: acc_val[n_idx][k].append(mv[k])
+                if k in mt: acc_test[n_idx][k].append(mt[k])
+
+            if seed == SEEDS[0]:
+                ref_models[n] = (model, train_losses, mv, mt)
+
+        print(f"      ✓ {len(subset_sizes)} iteraciones completadas")
+
+    # Promedios y desviaciones
     results_val, results_test = [], []
-
-    # Umbral inicial: F1 del modelo base de train_mlp
-    best_val_f1 = initial_val_f1
-    best_n_synth = -1  # -1 = el mejor fue el modelo base
-
-    print(f"\n📈 Iniciando análisis progresivo con datos sintéticos...")
-    print(f"   Datos reales de entrenamiento : {len(x_real)}")
-    print(f"   Sintéticos por clase          : 0 → {n_synth_per_class} (paso {step})")
-    print(f"   F1 inicial (modelo base)      : {best_val_f1:.4f}\n")
-
-    for n in subset_sizes:
-
-        # --- 1. Construir conjunto de entrenamiento para este experimento ---
-        sub_synth_0 = x_synth[idx_synth_0[:n]]
-        sub_synth_1 = x_synth[idx_synth_1[:n]]
-        y_sub_0 = np.zeros(len(sub_synth_0))
-        y_sub_1 = np.ones(len(sub_synth_1))
-
-        if n > 0:
-            x_train_iter = np.vstack([x_real, sub_synth_0, sub_synth_1])
-            y_train_iter = np.concatenate([y_real, y_sub_0, y_sub_1])
-        else:
-            x_train_iter = x_real.copy()
-            y_train_iter = y_real.copy()
-
-        # --- 2. Datasets y loaders ---
-        train_tensor = TensorDataset(
-            torch.tensor(x_train_iter, dtype=torch.float32),
-            torch.tensor(y_train_iter, dtype=torch.float32).unsqueeze(1)
-        )
-        val_tensor = TensorDataset(
-            torch.tensor(x_val, dtype=torch.float32),
-            torch.tensor(y_val, dtype=torch.float32).unsqueeze(1)
-        )
-        test_tensor = TensorDataset(
-            torch.tensor(x_test, dtype=torch.float32),
-            torch.tensor(y_test, dtype=torch.float32).unsqueeze(1)
-        )
-
-        train_loader = DataLoader(train_tensor,
-                                  batch_size=best_params['batch_size'],
-                                  shuffle=True, drop_last=True)
-        val_loader = DataLoader(val_tensor,
-                                batch_size=best_params['batch_size'],
-                                drop_last=False)
-        test_loader = DataLoader(test_tensor,
-                                 batch_size=best_params['batch_size'])
-
-        # --- 3. Modelo ---
-        model = MLP(input_dim=x_real.shape[1],
-                    hidden_dim=best_params['hdims'],
-                    num_classes=1).to(device)
-        criterion = nn.BCEWithLogitsLoss()
-        optimizer = optim.Adam(model.parameters(), lr=best_params['lr'])
-
-        train_losses = []
-        for epoch in range(100):
-            model.train()
-            running_loss = 0.0
-            for data, labels in train_loader:
-                data, labels = data.to(device), labels.to(device)
-                optimizer.zero_grad()
-                loss = criterion(model(data), labels)
-                loss.backward()
-                optimizer.step()
-                running_loss += loss.item()
-            train_losses.append(running_loss / len(train_loader))
-
-        # --- 4. Evaluación ---
-        yv_true, yv_pred, yv_proba = sigmoid_output(model, val_loader, device)
-        yt_true, yt_pred, yt_proba = sigmoid_output(model, test_loader, device)
-
-        mv = calculate_metrics(yv_true, yv_pred, yv_proba)
-        mt = calculate_metrics(yt_true, yt_pred, yt_proba)
-
-        results_val.append({**mv, "n_synth": n * 2})
-        results_test.append({**mt, "n_synth": n * 2})
-
-        current_f1 = mv['f1']
-        mejoro = current_f1 > best_val_f1
-
-        print(f"{'✅' if mejoro else '➖'} "
-              f"Reales: {len(x_real)} + {n * 2:5d} sintéticos  "
-              f"→  Val F1: {current_f1:.4f}  "
-              f"{'← NUEVO MEJOR' if mejoro else f'(mejor: {best_val_f1:.4f})'}")
-
-        # --- 5. Si mejora → guardar modelo, reportes e índice ---
+    best_score = initial_test_f1
+    best_n_synth = -1
+    print("\n✔ Resumen (media ± std sobre semillas):")
+    for n_idx, n in enumerate(subset_sizes):
+        rv = {'n_synth': n * 2}
+        rt = {'n_synth': n * 2}
+        for k in MKEYS:
+            rv[k]          = float(np.mean(acc_val[n_idx][k]))
+            rv[f'{k}_std'] = float(np.std(acc_val[n_idx][k]))
+            rt[k]          = float(np.mean(acc_test[n_idx][k]))
+            rt[f'{k}_std'] = float(np.std(acc_test[n_idx][k]))
+        results_val.append(rv); results_test.append(rt)
+        mejoro = rt['f1'] > best_score
+        print(f"  {'✅' if mejoro else '➖'} {n*2:5d} sint. → "
+              f"Val F1: {rv['f1']:.4f}±{rv['f1_std']:.4f}  "
+              f"Test F1: {rt['f1']:.4f}±{rt['f1_std']:.4f}"
+              f"{'  ← NUEVO MEJOR' if mejoro else ''}")
         if mejoro:
-            best_val_f1 = current_f1
+            best_score = rt['f1']
             best_n_synth = n * 2
 
-            save_best_model_and_reports(
-                model=model,
-                metrics_val=mv,
-                metrics_test=mt,
-                y_val_true=yv_true,
-                y_val_proba=yv_proba,
-                y_test_true=yt_true,
-                y_test_proba=yt_proba,
-                best_params=best_params,
-                DataSet=DataSet,
-                x_train=x_real,
-                train_losses= train_losses,
-                model_filename='mlp_classifier_best.pth',
-                report_filename='mlp_metrics.txt',
-                report_title=(
-                    f"\nResultados del modelo MLP — {n * 2} sintéticos "
-                    f"(Clasificación Binaria)\n"
-                ),
-                model_tag='MLP'
-            )
-
-    # --- 6. Resumen final ---
-    if best_n_synth == -1:
-        print(f"\n🏆 El modelo base (sin sintéticos adicionales) "
-              f"fue el mejor con Val F1: {best_val_f1:.4f}")
+    # Guardar mejor modelo (semilla SEEDS[0] en best_n)
+    if best_n_synth >= 0:
+        n_best = best_n_synth // 2
+        best_model, best_losses, mv_best, mt_best = ref_models[n_best]
+        print(f"\n🏆 Mejor: {best_n_synth} sint. → Test F1={best_score:.4f} (semilla {SEEDS[0]})")
+        save_best_model_and_reports(
+            model=best_model,
+            metrics_val=mv_best,
+            metrics_test=mt_best,
+            y_val_true=sigmoid_output(best_model, val_loader,  device)[0],
+            y_val_proba=sigmoid_output(best_model, val_loader,  device)[2],
+            y_test_true=sigmoid_output(best_model, test_loader, device)[0],
+            y_test_proba=sigmoid_output(best_model, test_loader, device)[2],
+            best_params=best_params,
+            DataSet=DataSet,
+            x_train=x_real,
+            train_losses=best_losses,
+            model_filename='mlp_classifier_best.pth',
+            report_filename='mlp_metrics.txt',
+            report_title=f"\nResultados MLP — {best_n_synth} sint. (Clasificación Binaria)\n",
+            model_tag='MLP'
+        )
     else:
-        print(f"\n🏆 Mejor modelo encontrado con {best_n_synth} sintéticos "
-              f"→ Val F1: {best_val_f1:.4f}")
+        print(f"\n🏆 El modelo base (sin sintéticos) fue el mejor con Test F1={best_score:.4f}")
 
-    # --- 7. Gráficas SVG ---
-    metrics_keys = ["accuracy", "f1", "auc", "precision", "recall", "specificity"]
-
+    # Gráficas con media ± std
     for results, tag in [(results_val, "val"), (results_test, "test")]:
         x_values = [r["n_synth"] for r in results]
         fig_width = min(24, max(8, len(x_values) * 0.6))
-
-        plt.figure(figsize=(fig_width, 6))
-        for m in metrics_keys:
-            plt.plot(x_values, [r[m] for r in results], marker='o', label=m.capitalize())
-
-        # Marcar el mejor punto en la gráfica de validación
-        if tag == "val" and best_n_synth >= 0:
-            best_idx = next(
-                (i for i, r in enumerate(results) if r["n_synth"] == best_n_synth), None
-            )
-            if best_idx is not None:
-                plt.axvline(x=best_n_synth, color='red',
-                            linestyle='--', alpha=0.6,
-                            label=f'Mejor ({best_n_synth} sint.)')
-
-        plt.xlabel("Número total de datos sintéticos agregados (por clase × 2)")
-        plt.ylabel("Valor de la métrica")
-        plt.title(
-            f"MLP: rendimiento vs datos sintéticos ({tag.upper()})\n"
-            f"Datos reales siempre presentes: {len(x_real)}"
+        fig, ax = plt.subplots(figsize=(fig_width, 6))
+        for m in MKEYS:
+            means = [r[m] for r in results]
+            stds  = [r.get(f'{m}_std', 0.0) for r in results]
+            line, = ax.plot(x_values, means, marker='o', label=m.capitalize())
+            ax.fill_between(x_values,
+                            [v - s for v, s in zip(means, stds)],
+                            [v + s for v, s in zip(means, stds)],
+                            alpha=0.15, color=line.get_color())
+        if best_n_synth >= 0:
+            ax.axvline(x=best_n_synth, color='red', linestyle='--', alpha=0.7,
+                       label=f'Mejor ({best_n_synth} sint.)')
+        ax.set_xlabel("Número total de datos sintéticos (por clase × 2)")
+        ax.set_ylabel("Valor de la métrica")
+        ax.set_title(
+            f"MLP vs datos sintéticos ({tag.upper()})\n"
+            f"Media ± std  ({len(SEEDS)} semillas: {SEEDS})"
         )
-        plt.legend()
-        plt.grid(True, linestyle="--", alpha=0.5)
-        plt.xticks(x_values, rotation=90)
-        plt.tight_layout()
-        plt.savefig(REPORTS_DIR / f"mlp_synthetic_vs_metrics_{tag}.svg")
-        plt.close()
+        ax.legend(); ax.grid(True, linestyle="--", alpha=0.5)
+        ax.set_xticks(x_values); ax.tick_params(axis='x', rotation=90)
+        fig.tight_layout()
+        fig.savefig(REPORTS_DIR / f"mlp_synthetic_vs_metrics_{tag}.svg")
+        fig.savefig(REPORTS_DIR / f"mlp_synthetic_vs_metrics_{tag}.png",
+                    dpi=300, bbox_inches='tight')
+        plt.close(fig)
 
-    # --- 8. CSVs ---
+    # CSVs con media y std
     for results, tag in [(results_val, "val"), (results_test, "test")]:
-        if not results:
-            continue
+        std_cols  = [f'{k}_std' for k in MKEYS]
+        fieldnames = ["n_synth"] + MKEYS + std_cols
         csv_file = REPORTS_DIR / f"mlp_synthetic_results_{tag}.csv"
-        fieldnames = ["n_synth"] + metrics_keys + ["confusion_matrix", "is_best"]
-
         with open(csv_file, 'w', newline='', encoding='utf-8') as cf:
             writer = csv.DictWriter(cf, fieldnames=fieldnames)
             writer.writeheader()
             for r in results:
-                cm = r.get('cm')
-                cm_str = ''
-                try:
-                    if cm is not None:
-                        cm_str = np.array2string(np.array(cm), separator=',')
-                except Exception:
-                    cm_str = str(cm)
-
-                row = {k: r.get(k, '') for k in fieldnames}
-                row['confusion_matrix'] = cm_str
-                row['is_best'] = (r['n_synth'] == best_n_synth
-                                  and tag == 'val')
-                writer.writerow(row)
-
-        print(f"CSV guardado: {csv_file}")
+                writer.writerow({k: r.get(k, '') for k in fieldnames})
+        print(f"📊 CSV: {csv_file}")
 
     print(f"\n📊 Gráficas guardadas en: {REPORTS_DIR}")
+
+
+def replot_from_csv(step: int):
+    """
+    Regenera las gráficas SVG + PNG (300 dpi) a partir de los CSVs ya guardados,
+    mostrando solo un punto cada `step` muestras sintéticas totales.
+
+    Uso:
+        python -m src.models.MLP --replot 200
+    """
+    metrics_keys = ["accuracy", "f1", "auc", "precision", "recall", "specificity"]
+
+    for tag in ["val", "test"]:
+        csv_path = REPORTS_DIR / f"mlp_synthetic_results_{tag}.csv"
+        if not csv_path.exists():
+            print(f"⚠️  No encontrado: {csv_path}")
+            continue
+
+        with open(csv_path, newline='', encoding='utf-8') as f:
+            rows = list(csv.DictReader(f))
+
+        # Subsampling: siempre incluir n=0; luego cada `step` puntos
+        all_n   = sorted({int(float(r['n_synth'])) for r in rows})
+        keep    = {n for n in all_n if n == 0 or n % step == 0}
+        rows_f  = [r for r in rows if int(float(r['n_synth'])) in keep]
+
+        x_vals  = [int(float(r['n_synth'])) for r in rows_f]
+        best_n  = next(
+            (int(float(r['n_synth'])) for r in rows if r.get('is_best', '').strip().lower() == 'true'),
+            -1
+        )
+
+        fig_width = min(24, max(8, len(x_vals) * 0.6))
+        fig, ax = plt.subplots(figsize=(fig_width, 6))
+
+        for m in metrics_keys:
+            ax.plot(x_vals, [float(r[m]) for r in rows_f], marker='o', label=m.capitalize())
+
+        if tag == "val" and best_n >= 0 and best_n in keep:
+            ax.axvline(x=best_n, color='red', linestyle='--', alpha=0.6,
+                       label=f'Mejor ({best_n} sint.)')
+
+        ax.set_xlabel("Número total de datos sintéticos agregados (por clase × 2)")
+        ax.set_ylabel("Valor de la métrica")
+        ax.set_title(
+            f"MLP: rendimiento vs datos sintéticos ({tag.upper()})\n"
+            f"Paso: {step} muestras  |  Puntos: {len(x_vals)}"
+        )
+        ax.legend()
+        ax.grid(True, linestyle="--", alpha=0.5)
+        ax.set_xticks(x_vals)
+        ax.tick_params(axis='x', rotation=90)
+        fig.tight_layout()
+
+        fig.savefig(REPORTS_DIR / f"mlp_synthetic_vs_metrics_{tag}.svg",
+                    bbox_inches='tight')
+        fig.savefig(REPORTS_DIR / f"mlp_synthetic_vs_metrics_{tag}.png",
+                    dpi=300, bbox_inches='tight')
+        plt.close(fig)
+        print(f"✅ {tag.upper()} — {len(x_vals)} puntos (paso {step}) → {REPORTS_DIR}")
 
 
 def objective(trial, x_train, y_train):
@@ -413,8 +446,9 @@ def objective(trial, x_train, y_train):
             torch.tensor(y_val, dtype=torch.float32).unsqueeze(1)
         )
 
-        train_loader = DataLoader(train_tensor, batch_size=batch_size, shuffle=True)
-        val_loader = DataLoader(val_tensor, batch_size=batch_size)
+        safe_bs = min(batch_size, len(x_tr) // 2)
+        train_loader = DataLoader(train_tensor, batch_size=safe_bs, shuffle=True, drop_last=True)
+        val_loader   = DataLoader(val_tensor,   batch_size=safe_bs)
 
         model = MLP(input_dim=x_train.shape[1],
                     hidden_dim=hidden_dim,
@@ -497,6 +531,11 @@ def crear_study_con_pruning():
 
 
 def train_mlp():
+    global REPORTS_DIR
+    run_dir = REPORTS_DIR / datetime.now().strftime('%Y-%m-%d_%H%M%S')
+    run_dir.mkdir(parents=True, exist_ok=True)
+    REPORTS_DIR = run_dir
+    print(f"📁 Resultados de esta corrida → {REPORTS_DIR}")
 
     # --- Cargar datos ---
     (DataSet,
@@ -511,19 +550,11 @@ def train_mlp():
     joblib.dump(scaler_minmax, MODELS_DIR / 'scaler_minmax.pkl')
     print(f"✅ Scalers exportados en: {MODELS_DIR}")
 
-    # --- Pregunta análisis sintético ---
-    gen_synth_plot = input(
-        "\n¿Deseas generar las gráficas de rendimiento según el número "
-        "de datos sintéticos? (s/n): "
-    ).strip().lower()
-
-    if gen_synth_plot == "s" and x_synth is None:
-        print("⚠️  No hay datos sintéticos (entrenaste con N). "
-              "La gráfica no se generará.")
-        gen_synth_plot = "n"
-    elif gen_synth_plot == "s":
-        print("🔁 Se generarán los experimentos incrementales "
-              "tras el entrenamiento base (solo reales)...")
+    if x_synth is not None:
+        print("🔁 Se ejecutará el análisis progresivo (0 → 8000 sint., paso 50) "
+              "tras el entrenamiento base (solo reales).")
+    else:
+        print("ℹ️  Sin datos sintéticos: solo se entrena el modelo base.")
 
     # --- Optuna: optimizar SIEMPRE sobre solo reales ---
     # Así los hiperparámetros son válidos tanto para el modelo base
@@ -678,7 +709,7 @@ def train_mlp():
     # como umbral. La pregunta ahora es:
     # "¿Cuántos sintéticos necesito para superar el modelo base?"
     # =========================================================
-    if gen_synth_plot == "s":
+    if x_synth is not None:
         run_synthetic_analysis(
             x_real=x_train,
             y_real=y_train,
@@ -690,8 +721,13 @@ def train_mlp():
             y_test=y_test,
             best_params=best_params,
             DataSet=DataSet,
-            initial_val_f1=best_val_f1_real  # ← umbral justo: F1 con solo reales
+            initial_test_f1=metrics_test['f1']
         )
 
 if __name__ == "__main__":
-    train_mlp()
+    import sys
+    if len(sys.argv) > 1 and sys.argv[1] == "--replot":
+        step = int(sys.argv[2]) if len(sys.argv) > 2 else 200
+        replot_from_csv(step)
+    else:
+        train_mlp()

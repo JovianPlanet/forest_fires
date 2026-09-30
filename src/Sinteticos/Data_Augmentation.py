@@ -1,3 +1,4 @@
+import os
 import random
 from sklearn.preprocessing import MinMaxScaler
 import torch
@@ -239,6 +240,28 @@ def train_cvae(model, train_loader, val_loader, lr=1e-3, epochs=100, kl_weight=1
 
     return model, history
 
+def plot_cvae_loss(history, save_path='reports/CVAE/cvae_loss_curve.png'):
+    """
+    Grafica y guarda la curva de pérdida del CVAE (train y val).
+    """
+    os.makedirs(os.path.dirname(save_path), exist_ok=True)
+
+    epochs = range(1, len(history["train_loss"]) + 1)
+
+    fig, ax = plt.subplots(figsize=(8, 5))
+    ax.plot(epochs, history["train_loss"], 'b-', linewidth=1.5, label='Entrenamiento')
+    ax.plot(epochs, history["val_loss"],   'r-', linewidth=1.5, label='Validación')
+    ax.set_title("CVAE — Función de pérdida (MSE + KL Divergencia)")
+    ax.set_xlabel("Época")
+    ax.set_ylabel("Pérdida")
+    ax.legend()
+    ax.grid(True, linestyle='--', alpha=0.5)
+    fig.tight_layout()
+    fig.savefig(save_path, dpi=300, bbox_inches='tight')
+    plt.close(fig)
+    print(f"Curva de pérdida guardada en: {save_path}")
+
+
 """
 Generar datos sintéticos balanceados (250 fire, 250 not fire)
 """
@@ -295,6 +318,8 @@ Verificacion de datos sinteticos y exporta reporte en pdf
 
 import os
 import datetime
+import matplotlib
+matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from matplotlib.backends.backend_pdf import PdfPages
 from sklearn.metrics.pairwise import rbf_kernel
@@ -504,6 +529,7 @@ def Data_Augmentation(data='1', feature_cols=None):
     # 5) instanciar y entrenar CVAE
     model = CVAE(x_dim=len(feature_cols), cond_dim=1, latent_dim=latent_dim)
     model, history = train_cvae(model, train_loader, val_loader, lr=1e-3, epochs=epochs, kl_weight=1.0, patience=25)
+    plot_cvae_loss(history, save_path=os.path.join(os.path.dirname(__file__), '../../reports/CVAE/cvae_loss_curve.png'))
 
     # 6) generar sintéticos balanceados y postprocesarlos
     df_synth_raw = generate_synthetic(model, scaler, feature_cols, n_per_class=n_per_class)
