@@ -1,0 +1,32 @@
+cff-version: 1.2.0
+message: "Si usa este código, cítelo como se indica abajo."
+title: "Código y resultados del artículo «¿Aporta el aumento sintético a la predicción de incendios con escasos datos?»"
+type: software
+authors:
+  - family-names: "Jiménez-Murillo"
+    given-names: "David"
+    orcid: "https://orcid.org/0000-0001-6335-8657"
+    affiliation: "Institución Universitaria de Envigado"
+  - family-names: "Vélez Sánchez"
+    given-names: "Juan Diego"
+    orcid: "https://orcid.org/0009-0005-8090-6797"
+    affiliation: "Institución Universitaria de Envigado"
+  - family-names: "Ortiz Londoño"
+    given-names: "Brigitte Nathalie"
+    orcid: "https://orcid.org/0000-0002-6550-2517"
+    affiliation: "Institución Universitaria de Envigado"
+  - family-names: "Herrera Jaramillo"
+    given-names: "Miguel Ángel"
+    orcid: "https://orcid.org/0009-0007-3918-9655"
+    affiliation: "Institución Universitaria de Envigado"
+license: MIT
+repository-code: "https://github.com/JovianPlanet/forest_fires"
+version: "v1.0.1-articulo_tecnologicas"
+date-released: "2026-12-06"
+doi: "10.5281/zenodo.24897856"
+keywords:
+  - incendios forestales
+  - índice meteorológico de incendios
+  - aumento de datos
+  - aprendizaje automático
+  - escasez de datos
